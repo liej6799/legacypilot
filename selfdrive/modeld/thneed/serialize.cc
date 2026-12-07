@@ -68,6 +68,7 @@ void Thneed::load(const char *filename) {
       if (mobj["needs_load"].bool_value()) {
         clbuf = clCreateImage(context, CL_MEM_COPY_HOST_PTR | CL_MEM_READ_WRITE, &format, &desc, &buf[ptr-sz], &errcode);
       } else {
+        desc.image_row_pitch = 0;
         clbuf = clCreateImage(context, CL_MEM_READ_WRITE, &format, &desc, NULL, &errcode);
       }
 #else
@@ -95,13 +96,18 @@ void Thneed::load(const char *filename) {
     cl_mem aa = real_mem[*(cl_mem*)(mobj["buffer_id"].string_value().data())];
     input_clmem.push_back(aa);
     input_sizes.push_back(sz);
+    input_names.push_back(mobj["name"].string_value());
     printf("Thneed::load: adding input %s with size %d\n", mobj["name"].string_value().data(), sz);
 
+#ifdef QCOM2
     cl_int cl_err;
     void *ret = clEnqueueMapBuffer(command_queue, aa, CL_TRUE, CL_MAP_WRITE, 0, sz, 0, NULL, NULL, &cl_err);
     if (cl_err != CL_SUCCESS) printf("clError: %s map %p %d\n", cl_get_error_string(cl_err), aa, sz);
     assert(cl_err == CL_SUCCESS);
     inputs.push_back(ret);
+#else
+    inputs.push_back(nullptr);
+#endif
   }
 
   for (auto &obj : jdat["outputs"].array_items()) {

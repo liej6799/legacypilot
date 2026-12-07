@@ -43,7 +43,7 @@ void Thneed::copy_inputs(float **finputs, bool internal) {
       // if it's internal, using memcpy is fine since the buffer sync is cached in the ioctl layer
       if (finputs[idx] != NULL) memcpy(inputs[idx], finputs[idx], input_sizes[idx]);
     } else {
-      if (finputs[idx] != NULL) CL_CHECK(clEnqueueWriteBuffer(command_queue, input_clmem[idx], CL_TRUE, 0, input_sizes[idx], finputs[idx], 0, NULL, NULL));
+      if (finputs[idx] != NULL) CL_CHECK(clEnqueueWriteBuffer(command_queue, input_clmem[idx], CL_FALSE, 0, input_sizes[idx], finputs[idx], 0, NULL, NULL));
     }
   }
 }
@@ -132,8 +132,9 @@ cl_int CLQueuedKernel::exec() {
     debug_print(thneed->debug >= 2);
   }
 
+  const size_t *lws = (local_work_size[0] > 0) ? local_work_size : NULL;
   return clEnqueueNDRangeKernel(thneed->command_queue,
-    kernel, work_dim, NULL, global_work_size, local_work_size, 0, NULL, NULL);
+    kernel, work_dim, NULL, global_work_size, lws, 0, NULL, NULL);
 }
 
 void CLQueuedKernel::debug_print(bool verbose) {

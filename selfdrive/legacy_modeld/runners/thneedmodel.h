@@ -1,11 +1,15 @@
 #pragma once
 
 #include "selfdrive/legacy_modeld/runners/runmodel.h"
+#ifdef USE_PC_THNEED
+#include "selfdrive/modeld/thneed/thneed.h"
+#else
 #include "selfdrive/legacy_modeld/thneed/thneed.h"
+#endif
 
 class ThneedModel : public RunModel {
 public:
-  ThneedModel(const char *path, float *loutput, size_t loutput_size, int runtime, bool luse_extra = false);
+  ThneedModel(const char *path, float *loutput, size_t loutput_size, int runtime, bool luse_extra = false, cl_context context = NULL);
   void addRecurrent(float *state, int state_size);
   void addTrafficConvention(float *state, int state_size);
   void addDesire(float *state, int state_size);

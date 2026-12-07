@@ -28,12 +28,14 @@ void model_init(ModelState* s, cl_device_id device_id, cl_context context) {
 
 #ifdef USE_THNEED
   s->m = std::make_unique<ThneedModel>("models/supercombo.thneed",
+   &s->output[0], NET_OUTPUT_SIZE, USE_GPU_RUNTIME, true, context);
 #elif USE_ONNX_MODEL
   s->m = std::make_unique<ONNXModel>("models/supercombo.onnx",
+   &s->output[0], NET_OUTPUT_SIZE, USE_GPU_RUNTIME, true);
 #else
   s->m = std::make_unique<SNPEModel>("models/supercombo.dlc",
-#endif
    &s->output[0], NET_OUTPUT_SIZE, USE_GPU_RUNTIME, true);
+#endif
 
 #ifdef TEMPORAL
   s->m->addRecurrent(&s->output[OUTPUT_SIZE], TEMPORAL_SIZE);

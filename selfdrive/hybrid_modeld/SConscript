@@ -98,7 +98,22 @@ lenv.Program('_dmonitoringmodeld', [
     "models/dmonitoring.cc",
   ]+common_model, LIBS=libs)
 
-lenv.Program('_modeld', [
+llenv = lenv.Clone()
+model_objs = list(common_model)
+model_libs = list(libs)
+if arch == "aarch64" and use_thneed:
+  llenv['CFLAGS'].extend(["-DUSE_THNEED", "-DUSE_PC_THNEED"])
+  llenv['CXXFLAGS'].extend(["-DUSE_THNEED", "-DUSE_PC_THNEED"])
+  pc_thneed_objs = [
+    llenv.Object('thneed/pc_thneed_common.o', '#selfdrive/modeld/thneed/thneed_common.cc'),
+    llenv.Object('thneed/pc_thneed_pc.o', '#selfdrive/modeld/thneed/thneed_pc.cc'),
+    llenv.Object('thneed/pc_serialize.o', '#selfdrive/modeld/thneed/serialize.cc'),
+    llenv.Object('runners/thneedmodel.cc'),
+  ]
+  model_objs += pc_thneed_objs
+  model_libs += ['dl']
+
+llenv.Program('_modeld', [
     "modeld.cc",
     "models/driving.cc",
-  ]+common_model, LIBS=libs + transformations)
+  ]+model_objs, LIBS=model_libs + transformations)

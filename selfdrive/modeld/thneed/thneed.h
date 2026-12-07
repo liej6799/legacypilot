@@ -98,6 +98,7 @@ class Thneed {
     vector<cl_mem> input_clmem;
     vector<void *> inputs;
     vector<size_t> input_sizes;
+    vector<string> input_names;
     cl_mem output = NULL;
 
     cl_context context = NULL;

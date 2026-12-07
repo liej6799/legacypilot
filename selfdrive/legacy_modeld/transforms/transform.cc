@@ -39,8 +39,8 @@ void transform_queue(Transform* s,
   // in and out uv is half the size of y.
   mat3 projection_uv = transform_scale_buffer(projection, 0.5);
 
-  CL_CHECK(clEnqueueWriteBuffer(q, s->m_y_cl, CL_TRUE, 0, 3*3*sizeof(float), (void*)projection_y.v, 0, NULL, NULL));
-  CL_CHECK(clEnqueueWriteBuffer(q, s->m_uv_cl, CL_TRUE, 0, 3*3*sizeof(float), (void*)projection_uv.v, 0, NULL, NULL));
+  CL_CHECK(clEnqueueWriteBuffer(q, s->m_y_cl, CL_FALSE, 0, 3*3*sizeof(float), (void*)projection_y.v, 0, NULL, NULL));
+  CL_CHECK(clEnqueueWriteBuffer(q, s->m_uv_cl, CL_FALSE, 0, 3*3*sizeof(float), (void*)projection_uv.v, 0, NULL, NULL));
 
   const int in_y_width = in_width;
   const int in_y_height = in_height;
