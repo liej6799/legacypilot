@@ -3,6 +3,9 @@ package com.legacypilot.control
 import android.content.Context
 import android.content.res.ColorStateList
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -11,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DividerItemDecoration
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.legacypilot.control.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,10 +27,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val bridgeClient = BridgeClient()
     private val serviceAdapter = ServiceAdapter()
+    private val logAdapter = LogAdapter()
 
     private var latestSnapshot: BridgeSnapshot? = null
     private var actionInFlight = false
     private var filterMode = FilterMode.ALL
+    private var lastLoadedLogVersion: String? = null
+    private var lastLogFetchMonoMs: Long = 0L
+    private var logFetchInFlight = false
+    private var logAutoScroll = true
 
     private enum class FilterMode {
         ALL,
@@ -58,6 +67,44 @@ class MainActivity : AppCompatActivity() {
             addItemDecoration(
                 DividerItemDecoration(this@MainActivity, DividerItemDecoration.VERTICAL)
             )
+        }
+
+        val logLayoutManager = LinearLayoutManager(this@MainActivity).apply {
+            stackFromEnd = true
+        }
+        binding.rvLogs.apply {
+            layoutManager = logLayoutManager
+            adapter = logAdapter
+            itemAnimator = null
+            setHasFixedSize(false)
+            addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                            rv.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            rv.parent?.requestDisallowInterceptTouchEvent(false)
+                        }
+                    }
+                    return false
+                }
+            })
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    val lastVisible = logLayoutManager.findLastVisibleItemPosition()
+                    val total = logAdapter.itemCount
+                    logAutoScroll = total == 0 || lastVisible >= total - 3
+                }
+            })
+        }
+
+        binding.btnLogBottom.setOnClickListener {
+            logAutoScroll = true
+            val count = logAdapter.itemCount
+            if (count > 0) {
+                binding.rvLogs.scrollToPosition(count - 1)
+            }
         }
 
         binding.btnEditUrl.setOnClickListener { showEditUrlDialog() }
@@ -116,6 +163,7 @@ class MainActivity : AppCompatActivity() {
     private fun connectStream() {
         val url = getBridgeUrl()
         binding.tvBridgeUrl.text = url
+        lastLoadedLogVersion = null
         bridgeClient.startStream(
             url = url,
             onConnection = { state, error ->
@@ -250,11 +298,49 @@ class MainActivity : AppCompatActivity() {
         binding.tvActiveCount.setTextColor(ContextCompat.getColor(this, badgeColor))
         applyServiceFilter(s.services)
 
-        // Logs
-        binding.tvLogs.text = if (s.logs.isEmpty()) {
-            "No manager log output yet."
+        // Logs (fetch up to 1000 lines only when logVersion changes, throttled)
+        maybeRefreshLogs(s.logVersion, s.logs)
+    }
+
+    private fun maybeRefreshLogs(version: String, fallbackTail: List<String>) {
+        if (version == "0:0" && fallbackTail.isEmpty()) {
+            applyLogs(emptyList())
+            lastLoadedLogVersion = version
+            return
+        }
+        if (version == lastLoadedLogVersion || logFetchInFlight) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLogFetchMonoMs < 1000L) return
+
+        logFetchInFlight = true
+        lastLogFetchMonoMs = now
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                bridgeClient.fetchLogs(LogAdapter.MAX_LINES)
+            }
+            logFetchInFlight = false
+            result.onSuccess { resp ->
+                lastLoadedLogVersion = resp.version
+                applyLogs(resp.lines)
+            }.onFailure {
+                if (logAdapter.itemCount == 0 && fallbackTail.isNotEmpty()) {
+                    applyLogs(fallbackTail)
+                }
+            }
+        }
+    }
+
+    private fun applyLogs(lines: List<String>) {
+        val capped = if (lines.size > LogAdapter.MAX_LINES) {
+            lines.takeLast(LogAdapter.MAX_LINES)
         } else {
-            s.logs.takeLast(20).joinToString("\n")
+            lines
+        }
+        logAdapter.submitLines(capped)
+        binding.tvLogCount.text = "${capped.size} / ${LogAdapter.MAX_LINES}"
+        binding.tvLogsEmpty.visibility = if (capped.isEmpty()) View.VISIBLE else View.GONE
+        if (logAutoScroll && capped.isNotEmpty()) {
+            binding.rvLogs.scrollToPosition(capped.size - 1)
         }
     }
 

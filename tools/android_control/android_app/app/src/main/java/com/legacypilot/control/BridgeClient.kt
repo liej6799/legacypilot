@@ -120,6 +120,26 @@ class BridgeClient {
         mainHandler.postDelayed(r, 1500)
     }
 
+    fun fetchLogs(limit: Int = LogAdapter.MAX_LINES): Result<LogResponse> {
+        val safeLimit = limit.coerceIn(1, LogAdapter.MAX_LINES)
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/logs?limit=$safeLimit")
+                .get()
+                .build()
+            actionClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    Result.success(LogResponse.fromJson(body))
+                } else {
+                    Result.failure(IllegalStateException("HTTP ${resp.code}: $body"))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun sendControlAction(
         endpoint: String,
         payload: JSONObject = JSONObject(),

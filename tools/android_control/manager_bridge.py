@@ -11,6 +11,7 @@ Intended to run inside infinix-lxc-legacypilot in the host init PID namespace
 import collections
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -250,16 +251,47 @@ def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
   return False
 
 
-def _tail_file(path: Path, max_lines: int = 35) -> List[str]:
+MAX_LOG_LINES = 1000
+MAX_LOG_BYTES = 262144
+MAX_LINE_CHARS = 400
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _get_log_version(path: Path) -> str:
+  try:
+    st = path.stat()
+    return f"{st.st_mtime_ns}:{st.st_size}"
+  except OSError:
+    return "0:0"
+
+
+def _tail_file(
+  path: Path,
+  max_lines: int = MAX_LOG_LINES,
+  max_bytes: int = MAX_LOG_BYTES,
+  max_line_chars: int = MAX_LINE_CHARS,
+) -> List[str]:
+  max_lines = max(1, min(int(max_lines), MAX_LOG_LINES))
   try:
     if not path.exists():
       return []
     with path.open("rb") as f:
       f.seek(0, os.SEEK_END)
       size = f.tell()
-      f.seek(max(0, size - 16384), os.SEEK_SET)
+      f.seek(max(0, size - max_bytes), os.SEEK_SET)
       data = f.read().decode("utf-8", errors="replace")
-    lines = [ln.rstrip() for ln in data.splitlines() if ln.strip()]
+    raw_lines = data.splitlines()
+    # If we started mid-file, drop the potentially partial first line
+    if size > max_bytes and len(raw_lines) > 1:
+      raw_lines = raw_lines[1:]
+    lines: List[str] = []
+    for ln in raw_lines:
+      s = ANSI_ESCAPE_RE.sub("", ln).rstrip()
+      if not s:
+        continue
+      if len(s) > max_line_chars:
+        s = s[: max_line_chars - 3] + "..."
+      lines.append(s)
     return lines[-max_lines:]
   except OSError:
     return []
@@ -364,6 +396,7 @@ class OpenpilotBridge:
         "maxTempC": 0.0,
         "freeSpacePercent": 0.0,
       },
+      "logVersion": "0:0",
       "logs": [],
     }
 
@@ -421,6 +454,7 @@ class OpenpilotBridge:
 
     manager_pids: List[int] = []
     cached_logs: List[str] = []
+    cached_log_version: str = "0:0"
     cached_services: List[Dict[str, Any]] = []
     cached_started = False
     cached_system = {"memoryUsagePercent": 0, "maxTempC": 0.0, "freeSpacePercent": 0.0}
@@ -546,7 +580,8 @@ class OpenpilotBridge:
 
       if now - last_log_check >= 1.0:
         last_log_check = now
-        cached_logs = _tail_file(MANAGER_LOG_FILE, 35)
+        cached_log_version = _get_log_version(MANAGER_LOG_FILE)
+        cached_logs = _tail_file(MANAGER_LOG_FILE, max_lines=20, max_bytes=16384)
         if not ((now - last_dev_mono) < 4.0 and last_dev_mono > 0):
           cached_system = _read_local_system_stats()
 
@@ -613,6 +648,7 @@ class OpenpilotBridge:
             "model": dict(cached_model),
             "panda": dict(cached_panda),
             "system": dict(cached_system),
+            "logVersion": cached_log_version,
             "logs": list(cached_logs),
           }
         self._notify()
@@ -855,6 +891,25 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
 
     if path == "/api/status":
       self._send_json(200, BRIDGE.get_snapshot())
+      return
+
+    if path == "/api/logs":
+      qs = parse_qs(urlparse(self.path).query)
+      try:
+        limit = int(qs.get("limit", [str(MAX_LOG_LINES)])[0])
+      except ValueError:
+        limit = MAX_LOG_LINES
+      limit = max(1, min(limit, MAX_LOG_LINES))
+      lines = _tail_file(MANAGER_LOG_FILE, max_lines=limit)
+      self._send_json(
+        200,
+        {
+          "version": _get_log_version(MANAGER_LOG_FILE),
+          "limit": limit,
+          "count": len(lines),
+          "lines": lines,
+        },
+      )
       return
 
     if path == "/api/stream":

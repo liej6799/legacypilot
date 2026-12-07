@@ -45,6 +45,35 @@ data class SystemStats(
     val freeSpacePercent: Double,
 )
 
+data class LogResponse(
+    val version: String,
+    val limit: Int,
+    val count: Int,
+    val lines: List<String>,
+) {
+    companion object {
+        fun fromJson(raw: String): LogResponse {
+            val j = JSONObject(raw)
+            val arr = j.optJSONArray("lines")
+            val lines = buildList {
+                if (arr != null) {
+                    val total = arr.length()
+                    val start = maxOf(0, total - LogAdapter.MAX_LINES)
+                    for (i in start until total) {
+                        add(arr.optString(i))
+                    }
+                }
+            }
+            return LogResponse(
+                version = j.optString("version", "0:0"),
+                limit = j.optInt("limit", LogAdapter.MAX_LINES),
+                count = j.optInt("count", lines.size),
+                lines = lines,
+            )
+        }
+    }
+}
+
 data class BridgeSnapshot(
     val seq: Long,
     val timestampMs: Long,
@@ -64,6 +93,7 @@ data class BridgeSnapshot(
     val model: ModelStats,
     val panda: PandaStats,
     val system: SystemStats,
+    val logVersion: String,
     val logs: List<String>,
 ) {
     companion object {
@@ -163,6 +193,7 @@ data class BridgeSnapshot(
                 model = model,
                 panda = panda,
                 system = system,
+                logVersion = j.optString("logVersion", "0:0"),
                 logs = logs,
             )
         }

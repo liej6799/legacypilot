@@ -493,19 +493,54 @@
                 android:paddingVertical="4dp" />
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Manager Log Tail -->
-        <TextView
-            android:layout_width="wrap_content"
+        <!-- Manager Log Tail (Scrollable, max 1000 lines) -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:text="Manager Log"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Manager Log"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLogCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_pill"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="3dp"
+                android:text="0 / 1000"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnLogBottom"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="3dp"
+                android:text="Bottom"
+                android:textColor="@color/accent_blue"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="320dp"
             android:layout_marginTop="8dp"
             app:cardBackgroundColor="@color/bg_card"
             app:cardCornerRadius="14dp"
@@ -513,15 +548,33 @@
             app:strokeColor="@color/border_subtle"
             app:strokeWidth="1dp">
 
-            <TextView
-                android:id="@+id/tvLogs"
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:padding="12dp"
-                android:text="No manager log output yet."
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:layout_height="match_parent">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvLogs"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:fadeScrollbars="false"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false"
+                    android:nestedScrollingEnabled="true"
+                    android:paddingVertical="8dp"
+                    android:scrollbars="vertical" />
+
+                <TextView
+                    android:id="@+id/tvLogsEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:padding="16dp"
+                    android:text="No manager log output yet."
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>
