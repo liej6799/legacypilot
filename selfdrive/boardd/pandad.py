@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # simple boardd wrapper that updates the panda first
 import os
+import sys
 import usb1
 import time
 import json
@@ -9,11 +10,69 @@ from typing import List, NoReturn
 from functools import cmp_to_key
 
 from panda import Panda, PandaDFU, PandaProtocolMismatch, FW_PATH
+from panda.python.usb import PandaUsbHandle
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.selfdrive.boardd.set_time import set_time
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.swaglog import cloudlog
+
+PANDA_USB_VIDS = (0xbbaa, 0x3801)
+
+
+def _usb_list_all_vids():
+  ret = []
+  try:
+    with usb1.USBContext() as context:
+      for device in context.getDeviceList(skip_on_error=True):
+        if device.getVendorID() in PANDA_USB_VIDS and device.getProductID() in (0xddcc, 0xddee):
+          try:
+            serial = device.getSerialNumber()
+            if len(serial) == 24:
+              ret.append(serial)
+          except Exception:
+            continue
+  except Exception:
+    cloudlog.exception("exception while listing pandas")
+  return ret
+
+
+def _usb_connect_all_vids(serial, claim=True):
+  handle, usb_serial, bootstub, bcd = None, None, None, None
+  context = usb1.USBContext()
+  context.open()
+  try:
+    for device in context.getDeviceList(skip_on_error=True):
+      if device.getVendorID() in PANDA_USB_VIDS and device.getProductID() in (0xddcc, 0xddee):
+        try:
+          this_serial = device.getSerialNumber()
+        except Exception:
+          continue
+        if serial is None or this_serial == serial:
+          usb_serial = this_serial
+          bootstub = device.getProductID() == 0xddee
+          handle = device.open()
+          if sys.platform not in ("win32", "cygwin", "msys", "darwin"):
+            handle.setAutoDetachKernelDriver(True)
+          if claim:
+            handle.claimInterface(0)
+          this_bcd = device.getbcdDevice()
+          if this_bcd is not None and this_bcd != 0x2300:
+            bcd = bytearray([this_bcd >> 8])
+          break
+  except Exception:
+    cloudlog.exception("USB connect error")
+  usb_handle = None
+  if handle is not None:
+    usb_handle = PandaUsbHandle(handle)
+  else:
+    context.close()
+  return usb_handle, usb_serial, bootstub, bcd
+
+
+# Support modern Comma USB VID 0x3801 (e.g. pandas previously flashed with newer openpilot/sunnypilot)
+Panda.usb_list = staticmethod(_usb_list_all_vids)
+Panda.usb_connect = staticmethod(_usb_connect_all_vids)
 
 
 def get_expected_signature(panda: Panda) -> bytes:

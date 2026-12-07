@@ -22,7 +22,7 @@ if [ ! -f "$DIR/selfdrive/legacy_modeld/models/supercombo.thneed" ]; then
 fi
 
 # Keep MT6895 Mali-G610 out of 304 MHz idle OPP so modeld holds locked 20 Hz
-GPU_OPP="${INFINIX_GPU_OPP:-15}"
+GPU_OPP="${INFINIX_GPU_OPP:-10}"
 if [ "$GPU_OPP" != "-1" ] && [ -w /proc/gpufreqv2/fix_target_opp_index ]; then
   echo "$GPU_OPP" > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null || true
   trap 'echo -1 > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null || true' EXIT INT TERM
