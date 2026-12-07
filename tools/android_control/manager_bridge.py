@@ -11,7 +11,6 @@ Intended to run inside infinix-lxc-legacypilot in the host init PID namespace
 import collections
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -253,8 +252,7 @@ def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
 
 MAX_LOG_LINES = 1000
 MAX_LOG_BYTES = 262144
-MAX_LINE_CHARS = 400
-ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+MAX_LINE_CHARS = 1024
 
 
 def _get_log_version(path: Path) -> str:
@@ -286,7 +284,7 @@ def _tail_file(
       raw_lines = raw_lines[1:]
     lines: List[str] = []
     for ln in raw_lines:
-      s = ANSI_ESCAPE_RE.sub("", ln).rstrip()
+      s = ln.rstrip()
       if not s:
         continue
       if len(s) > max_line_chars:
