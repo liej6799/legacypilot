@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LegacyPilot Control</string>
+    <string name="default_bridge_url">http://172.28.230.205:8765</string>
+</resources>
