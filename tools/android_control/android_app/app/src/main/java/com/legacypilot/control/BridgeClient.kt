@@ -120,11 +120,16 @@ class BridgeClient {
         mainHandler.postDelayed(r, 1500)
     }
 
-    fun fetchLogs(limit: Int = LogAdapter.MAX_LINES): Result<LogResponse> {
+    fun fetchLogs(offset: Long? = null, limit: Int = LogAdapter.MAX_LINES): Result<LogResponse> {
         val safeLimit = limit.coerceIn(1, LogAdapter.MAX_LINES)
+        val url = if (offset != null && offset >= 0L) {
+            "$baseUrl/api/logs?offset=$offset&limit=$safeLimit"
+        } else {
+            "$baseUrl/api/logs?limit=$safeLimit"
+        }
         return try {
             val req = Request.Builder()
-                .url("$baseUrl/api/logs?limit=$safeLimit")
+                .url(url)
                 .get()
                 .build()
             actionClient.newCall(req).execute().use { resp ->

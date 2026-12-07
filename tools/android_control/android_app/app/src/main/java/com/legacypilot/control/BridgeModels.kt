@@ -47,6 +47,8 @@ data class SystemStats(
 
 data class LogResponse(
     val version: String,
+    val reset: Boolean,
+    val nextOffset: Long,
     val limit: Int,
     val count: Int,
     val lines: List<String>,
@@ -66,6 +68,8 @@ data class LogResponse(
             }
             return LogResponse(
                 version = j.optString("version", "0:0"),
+                reset = j.optBoolean("reset", true),
+                nextOffset = j.optLong("nextOffset", 0L),
                 limit = j.optInt("limit", LogAdapter.MAX_LINES),
                 count = j.optInt("count", lines.size),
                 lines = lines,
@@ -94,7 +98,7 @@ data class BridgeSnapshot(
     val panda: PandaStats,
     val system: SystemStats,
     val logVersion: String,
-    val logs: List<String>,
+    val logSize: Long,
 ) {
     companion object {
         fun fromJson(raw: String): BridgeSnapshot {
@@ -165,15 +169,6 @@ data class BridgeSnapshot(
                 freeSpacePercent = sysJ.optDouble("freeSpacePercent", 0.0),
             )
 
-            val logsArr = j.optJSONArray("logs")
-            val logs = buildList {
-                if (logsArr != null) {
-                    for (i in 0 until logsArr.length()) {
-                        add(logsArr.optString(i))
-                    }
-                }
-            }
-
             return BridgeSnapshot(
                 seq = j.optLong("seq", 0L),
                 timestampMs = j.optLong("timestampMs", 0L),
@@ -194,7 +189,7 @@ data class BridgeSnapshot(
                 panda = panda,
                 system = system,
                 logVersion = j.optString("logVersion", "0:0"),
-                logs = logs,
+                logSize = j.optLong("logSize", 0L),
             )
         }
     }

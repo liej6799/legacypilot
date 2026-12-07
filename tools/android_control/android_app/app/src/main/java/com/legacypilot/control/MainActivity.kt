@@ -27,12 +27,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val bridgeClient = BridgeClient()
     private val serviceAdapter = ServiceAdapter()
-    private val logAdapter = LogAdapter()
+    private lateinit var logAdapter: LogAdapter
 
     private var latestSnapshot: BridgeSnapshot? = null
+    private var lastRenderedServices: List<ServiceState>? = null
     private var actionInFlight = false
     private var filterMode = FilterMode.ALL
     private var lastLoadedLogVersion: String? = null
+    private var logByteOffset: Long? = null
     private var lastLogFetchMonoMs: Long = 0L
     private var logFetchInFlight = false
     private var logAutoScroll = true
@@ -56,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        logAdapter = LogAdapter(this)
 
         binding.tvBridgeUrl.text = getBridgeUrl()
         binding.scrollRoot.post { binding.scrollRoot.scrollTo(0, 0) }
@@ -138,6 +141,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.chipFilterExpected -> FilterMode.EXPECTED
                 else -> FilterMode.ALL
             }
+            lastRenderedServices = null
             latestSnapshot?.let { applyServiceFilter(it.services) }
         }
     }
@@ -164,6 +168,8 @@ class MainActivity : AppCompatActivity() {
         val url = getBridgeUrl()
         binding.tvBridgeUrl.text = url
         lastLoadedLogVersion = null
+        logByteOffset = null
+        lastRenderedServices = null
         bridgeClient.startStream(
             url = url,
             onConnection = { state, error ->
@@ -292,56 +298,64 @@ class MainActivity : AppCompatActivity() {
             binding.tvPandaSub.text = if (s.openpilotRunning) "Waiting USB" else "Stopped"
         }
 
-        // Services list
-        binding.tvActiveCount.text = "${s.activeCount} / ${s.totalCount} active"
-        val badgeColor = if (s.activeCount > 0) R.color.status_green else R.color.status_gray
-        binding.tvActiveCount.setTextColor(ContextCompat.getColor(this, badgeColor))
-        applyServiceFilter(s.services)
+        // Services list (skip DiffUtil + layout when unchanged)
+        val activeLabel = "${s.activeCount} / ${s.totalCount} active"
+        if (binding.tvActiveCount.text != activeLabel) {
+            binding.tvActiveCount.text = activeLabel
+            val badgeColor = if (s.activeCount > 0) R.color.status_green else R.color.status_gray
+            binding.tvActiveCount.setTextColor(ContextCompat.getColor(this, badgeColor))
+        }
+        if (s.services != lastRenderedServices) {
+            lastRenderedServices = s.services
+            applyServiceFilter(s.services)
+        }
 
-        // Logs (fetch up to 1000 lines only when logVersion changes, throttled)
-        maybeRefreshLogs(s.logVersion, s.logs)
+        // Logs (incremental byte-offset delta fetch, throttled >= 2s)
+        maybeRefreshLogs(s.logVersion, s.logSize)
     }
 
-    private fun maybeRefreshLogs(version: String, fallbackTail: List<String>) {
-        if (version == "0:0" && fallbackTail.isEmpty()) {
-            applyLogs(emptyList())
+    private fun maybeRefreshLogs(version: String, logSize: Long) {
+        if (logSize == 0L || version == "0:0") {
+            if (logAdapter.itemCount > 0) {
+                logAdapter.clear()
+                updateLogCountUi()
+            }
             lastLoadedLogVersion = version
+            logByteOffset = 0L
             return
         }
         if (version == lastLoadedLogVersion || logFetchInFlight) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastLogFetchMonoMs < 1000L) return
+        if (logByteOffset != null && (now - lastLogFetchMonoMs) < 2000L) return
 
+        val reqOffset = if (logByteOffset != null && logSize < logByteOffset!!) null else logByteOffset
         logFetchInFlight = true
         lastLogFetchMonoMs = now
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                bridgeClient.fetchLogs(LogAdapter.MAX_LINES)
+                bridgeClient.fetchLogs(offset = reqOffset, limit = LogAdapter.MAX_LINES)
             }
             logFetchInFlight = false
             result.onSuccess { resp ->
                 lastLoadedLogVersion = resp.version
-                applyLogs(resp.lines)
-            }.onFailure {
-                if (logAdapter.itemCount == 0 && fallbackTail.isNotEmpty()) {
-                    applyLogs(fallbackTail)
+                logByteOffset = resp.nextOffset
+                if (resp.reset) {
+                    logAdapter.replaceAll(resp.lines)
+                } else if (resp.lines.isNotEmpty()) {
+                    logAdapter.appendLines(resp.lines)
+                }
+                updateLogCountUi()
+                if (logAutoScroll && logAdapter.itemCount > 0) {
+                    binding.rvLogs.scrollToPosition(logAdapter.itemCount - 1)
                 }
             }
         }
     }
 
-    private fun applyLogs(lines: List<String>) {
-        val capped = if (lines.size > LogAdapter.MAX_LINES) {
-            lines.takeLast(LogAdapter.MAX_LINES)
-        } else {
-            lines
-        }
-        logAdapter.submitLines(capped)
-        binding.tvLogCount.text = "${capped.size} / ${LogAdapter.MAX_LINES}"
-        binding.tvLogsEmpty.visibility = if (capped.isEmpty()) View.VISIBLE else View.GONE
-        if (logAutoScroll && capped.isNotEmpty()) {
-            binding.rvLogs.scrollToPosition(capped.size - 1)
-        }
+    private fun updateLogCountUi() {
+        val count = logAdapter.itemCount
+        binding.tvLogCount.text = "$count / ${LogAdapter.MAX_LINES}"
+        binding.tvLogsEmpty.visibility = if (count == 0) View.VISIBLE else View.GONE
     }
 
     private fun applyServiceFilter(services: List<ServiceState>) {

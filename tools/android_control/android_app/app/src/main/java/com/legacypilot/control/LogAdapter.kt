@@ -12,24 +12,56 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.legacypilot.control.databinding.ItemLogLineBinding
 
-class LogAdapter : RecyclerView.Adapter<LogAdapter.LogViewHolder>() {
+class LogAdapter(context: Context) : RecyclerView.Adapter<LogAdapter.LogViewHolder>() {
 
     companion object {
         const val MAX_LINES = 1000
         private val ANSI_REGEX = Regex("\u001B\\[([0-9;]*)([A-Za-z])")
     }
 
-    private var lines: List<String> = emptyList()
+    private val colorRed = ContextCompat.getColor(context, R.color.status_red)
+    private val colorGreen = ContextCompat.getColor(context, R.color.status_green)
+    private val colorAmber = ContextCompat.getColor(context, R.color.status_amber)
+    private val colorBlue = ContextCompat.getColor(context, R.color.accent_blue)
+    private val colorPrimary = ContextCompat.getColor(context, R.color.text_primary)
+    private val colorSecondary = ContextCompat.getColor(context, R.color.text_secondary)
 
-    fun submitLines(newLines: List<String>) {
-        val capped = if (newLines.size > MAX_LINES) {
-            newLines.subList(newLines.size - MAX_LINES, newLines.size)
-        } else {
-            newLines
+    private val lines = ArrayDeque<CharSequence>(MAX_LINES)
+
+    fun replaceAll(rawLines: List<String>) {
+        lines.clear()
+        val start = maxOf(0, rawLines.size - MAX_LINES)
+        for (i in start until rawLines.size) {
+            lines.addLast(formatLine(rawLines[i]))
         }
-        if (capped == lines) return
-        lines = capped
         notifyDataSetChanged()
+    }
+
+    fun appendLines(rawLines: List<String>) {
+        if (rawLines.isEmpty()) return
+        val incoming = if (rawLines.size > MAX_LINES) {
+            rawLines.subList(rawLines.size - MAX_LINES, rawLines.size)
+        } else {
+            rawLines
+        }
+        val overflow = (lines.size + incoming.size) - MAX_LINES
+        if (overflow > 0) {
+            val drop = minOf(overflow, lines.size)
+            repeat(drop) { lines.removeFirst() }
+            notifyItemRangeRemoved(0, drop)
+        }
+        val insertStart = lines.size
+        for (raw in incoming) {
+            lines.addLast(formatLine(raw))
+        }
+        notifyItemRangeInserted(insertStart, incoming.size)
+    }
+
+    fun clear() {
+        if (lines.isEmpty()) return
+        val oldSize = lines.size
+        lines.clear()
+        notifyItemRangeRemoved(0, oldSize)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LogViewHolder {
@@ -38,103 +70,90 @@ class LogAdapter : RecyclerView.Adapter<LogAdapter.LogViewHolder>() {
     }
 
     override fun onBindViewHolder(holder: LogViewHolder, position: Int) {
-        holder.bind(lines[position])
+        holder.bind(lines[position], colorSecondary)
     }
 
     override fun getItemCount(): Int = lines.size
+
+    private fun formatLine(raw: String): CharSequence {
+        if (raw.contains('\u001B')) {
+            return parseAnsi(raw)
+        }
+        val lower = raw.lowercase()
+        val color = when {
+            "error" in lower || "traceback" in lower || "exception" in lower || "fatal" in lower -> colorRed
+            "warn" in lower -> colorAmber
+            "starting legacypilot" in lower || "started" in lower -> colorGreen
+            else -> return raw
+        }
+        return SpannableStringBuilder(raw).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun parseAnsi(raw: String): CharSequence {
+        val builder = SpannableStringBuilder()
+        var currentColor: Int? = null
+        var isBold = false
+        var lastIdx = 0
+
+        fun appendSegment(seg: String) {
+            if (seg.isEmpty()) return
+            val start = builder.length
+            builder.append(seg)
+            val end = builder.length
+            currentColor?.let { color ->
+                builder.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (isBold) {
+                builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+
+        for (match in ANSI_REGEX.findAll(raw)) {
+            appendSegment(raw.substring(lastIdx, match.range.first))
+            lastIdx = match.range.last + 1
+
+            if (match.groupValues[2] != "m") continue
+
+            val paramsStr = match.groupValues[1]
+            val codes = if (paramsStr.isEmpty()) {
+                listOf(0)
+            } else {
+                paramsStr.split(';').mapNotNull { it.toIntOrNull() }
+            }
+
+            for (code in codes) {
+                when (code) {
+                    0 -> {
+                        currentColor = null
+                        isBold = false
+                    }
+                    1 -> isBold = true
+                    22 -> isBold = false
+                    31, 91 -> currentColor = colorRed
+                    32, 92 -> currentColor = colorGreen
+                    33, 93 -> currentColor = colorAmber
+                    34, 36, 94, 96 -> currentColor = colorBlue
+                    37, 97 -> currentColor = colorPrimary
+                    39 -> currentColor = null
+                }
+            }
+        }
+
+        if (lastIdx < raw.length) {
+            appendSegment(raw.substring(lastIdx))
+        }
+        return builder
+    }
 
     class LogViewHolder(
         private val binding: ItemLogLineBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(line: String) {
-            val ctx = binding.root.context
-            if (line.contains('\u001B')) {
-                binding.tvLogLine.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-                binding.tvLogLine.text = parseAnsi(ctx, line)
-                return
-            }
-
-            binding.tvLogLine.text = line
-            val lower = line.lowercase()
-            val colorRes = when {
-                "error" in lower || "traceback" in lower || "exception" in lower || "fatal" in lower ->
-                    R.color.status_red
-                "warn" in lower ->
-                    R.color.status_amber
-                "starting legacypilot" in lower || "started" in lower ->
-                    R.color.status_green
-                else ->
-                    R.color.text_secondary
-            }
-            binding.tvLogLine.setTextColor(ContextCompat.getColor(ctx, colorRes))
-        }
-
-        private fun parseAnsi(ctx: Context, raw: String): CharSequence {
-            val builder = SpannableStringBuilder()
-            var currentColor: Int? = null
-            var isBold = false
-            var lastIdx = 0
-
-            fun appendSegment(seg: String) {
-                if (seg.isEmpty()) return
-                val start = builder.length
-                builder.append(seg)
-                val end = builder.length
-                currentColor?.let { color ->
-                    builder.setSpan(
-                        ForegroundColorSpan(color),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                }
-                if (isBold) {
-                    builder.setSpan(
-                        StyleSpan(Typeface.BOLD),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                }
-            }
-
-            for (match in ANSI_REGEX.findAll(raw)) {
-                appendSegment(raw.substring(lastIdx, match.range.first))
-                lastIdx = match.range.last + 1
-
-                val cmd = match.groupValues[2]
-                if (cmd != "m") continue
-
-                val paramsStr = match.groupValues[1]
-                val codes = if (paramsStr.isEmpty()) {
-                    listOf(0)
-                } else {
-                    paramsStr.split(';').mapNotNull { it.toIntOrNull() }
-                }
-
-                for (code in codes) {
-                    when (code) {
-                        0 -> {
-                            currentColor = null
-                            isBold = false
-                        }
-                        1 -> isBold = true
-                        22 -> isBold = false
-                        31, 91 -> currentColor = ContextCompat.getColor(ctx, R.color.status_red)
-                        32, 92 -> currentColor = ContextCompat.getColor(ctx, R.color.status_green)
-                        33, 93 -> currentColor = ContextCompat.getColor(ctx, R.color.status_amber)
-                        34, 36, 94, 96 -> currentColor = ContextCompat.getColor(ctx, R.color.accent_blue)
-                        37, 97 -> currentColor = ContextCompat.getColor(ctx, R.color.text_primary)
-                        39 -> currentColor = null
-                    }
-                }
-            }
-
-            if (lastIdx < raw.length) {
-                appendSegment(raw.substring(lastIdx))
-            }
-            return builder
+        fun bind(formattedLine: CharSequence, defaultColor: Int) {
+            binding.tvLogLine.setTextColor(defaultColor)
+            binding.tvLogLine.text = formattedLine
         }
     }
 }

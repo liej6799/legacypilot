@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
-HTTP + Server-Sent Events (SSE) bridge for streaming legacypilot managerd
-(managerState) + live camera/GPU model/Panda telemetry and controlling
+Low-overhead HTTP + Server-Sent Events (SSE) bridge for streaming legacypilot
+managerd (managerState) + camera/GPU model/Panda telemetry and controlling
 openpilot start/stop/restart from the Android control app.
 
-Intended to run inside infinix-lxc-legacypilot in the host init PID namespace
-(started by /data/adb/service.d/infinix-lxc-legacypilot-sshd.sh) on port 8765.
+Optimized for minimal CPU usage:
+  - Sleeps completely (~0% CPU) when no UI client is connected.
+  - Polls cereal sockets at 1 Hz with conflate=True (non-blocking drain of
+    latest frame only, avoiding 20-40 Hz Python Cap'n Proto deserialization).
+  - Caches manager.py PID and thermal zone paths to avoid scanning /proc.
+  - Supports incremental byte-offset log fetching (/api/logs?offset=N).
 """
 
 import collections
@@ -35,7 +39,12 @@ HAL_ACK_FILE = CTRL_DIR / "hal_ack"
 MANAGER_LOG_FILE = Path(os.environ.get("LEGACYPILOT_MANAGER_LOG", "/tmp/legacypilot-manager.log"))
 GPU_OPP_PATH = Path("/proc/gpufreqv2/fix_target_opp_index")
 
-# Process command substrings / exact names owned by legacypilot for reliable stop/cleanup
+MAX_LOG_LINES = 1000
+MAX_LOG_BYTES = 262144
+MAX_LINE_CHARS = 1024
+POLL_INTERVAL_S = 1.0
+ACTIVE_GRACE_S = 12.0
+
 LEGACYPILOT_PROC_PATTERNS = (
   "selfdrive/manager/manager.py",
   "scripts/launch_infinix_headless.sh",
@@ -72,8 +81,7 @@ def _read_proc_ppid(pid: int) -> int:
     rparen = data.rfind(")")
     if rparen == -1:
       return 0
-    fields = data[rparen + 2 :].split()
-    return int(fields[1])  # ppid
+    return int(data[rparen + 2 :].split()[1])
   except Exception:
     return 0
 
@@ -82,15 +90,25 @@ def _proc_in_repo(pid: int) -> bool:
   repo_prefix = str(REPO_ROOT)
   for link in ("exe", "cwd"):
     try:
-      target = os.readlink(f"/proc/{pid}/{link}")
-      if target.startswith(repo_prefix):
+      if os.readlink(f"/proc/{pid}/{link}").startswith(repo_prefix):
         return True
     except OSError:
       pass
   return False
 
 
-def _find_manager_pids() -> List[int]:
+def _is_manager_pid_alive(pid: Optional[int]) -> bool:
+  if not pid or pid <= 1:
+    return False
+  try:
+    os.kill(pid, 0)
+  except OSError:
+    return False
+  cmd = _read_proc_cmdline(pid)
+  return "selfdrive/manager/manager.py" in cmd and "manager_bridge.py" not in cmd
+
+
+def _scan_manager_pids() -> List[int]:
   my_pid = os.getpid()
   pids: List[int] = []
   try:
@@ -105,13 +123,13 @@ def _find_manager_pids() -> List[int]:
       continue
     cmd = _read_proc_cmdline(pid)
     if "selfdrive/manager/manager.py" in cmd and "manager_bridge.py" not in cmd:
-      if _proc_in_repo(pid) or str(REPO_ROOT) in cmd:
+      if str(REPO_ROOT) in cmd or _proc_in_repo(pid):
         pids.append(pid)
   return pids
 
 
 def _find_legacypilot_pids() -> List[Tuple[int, str]]:
-  """Find all running legacypilot manager + managed service PIDs (never touching other containers)."""
+  """Used only during stop() to reliably clean up manager + all child services."""
   my_pid = os.getpid()
   children_by_ppid: Dict[int, List[int]] = collections.defaultdict(list)
   cmds: Dict[int, str] = {}
@@ -138,12 +156,11 @@ def _find_legacypilot_pids() -> List[Tuple[int, str]]:
       children_by_ppid[ppid].append(pid)
 
   matched: Dict[int, str] = {}
-  # 1) Seed with manager.py and any process clearly inside REPO_ROOT matching our patterns
   queue: Deque[int] = collections.deque()
   for pid in all_pids:
     cmd = cmds[pid]
     first_tok = cmd.split()[0] if cmd else ""
-    in_repo = _proc_in_repo(pid) or (str(REPO_ROOT) in cmd)
+    in_repo = (str(REPO_ROOT) in cmd) or _proc_in_repo(pid)
     if in_repo and (
       any(p in cmd for p in LEGACYPILOT_PROC_PATTERNS)
       or os.path.basename(first_tok) in LEGACYPILOT_EXACT_NAMES
@@ -151,7 +168,6 @@ def _find_legacypilot_pids() -> List[Tuple[int, str]]:
       matched[pid] = cmd
       queue.append(pid)
 
-  # 2) Include all descendants of matched manager/launcher processes
   while queue:
     cur = queue.popleft()
     for child in children_by_ppid.get(cur, []):
@@ -177,6 +193,36 @@ def _read_gpu_opp() -> Optional[int]:
   return None
 
 
+def _write_gpu_opp(opp: int) -> None:
+  try:
+    if GPU_OPP_PATH.exists():
+      GPU_OPP_PATH.write_text(f"{opp}\n")
+  except OSError:
+    pass
+
+
+def _discover_thermal_paths() -> List[str]:
+  paths: List[str] = []
+  try:
+    for entry in os.listdir("/sys/class/thermal"):
+      if not entry.startswith("thermal_zone"):
+        continue
+      tpath = f"/sys/class/thermal/{entry}/temp"
+      try:
+        raw = int(Path(tpath).read_text().strip())
+        c = raw / 1000.0 if abs(raw) > 200 else float(raw)
+        if 15.0 <= c <= 125.0:
+          paths.append(tpath)
+      except Exception:
+        continue
+  except Exception:
+    pass
+  return paths
+
+
+THERMAL_TEMP_PATHS: List[str] = _discover_thermal_paths()
+
+
 def _read_local_system_stats() -> Dict[str, Any]:
   mem_pct = 0
   max_temp_c = 0.0
@@ -190,6 +236,7 @@ def _read_local_system_stats() -> Dict[str, Any]:
           mem_total = int(line.split()[1])
         elif line.startswith("MemAvailable:"):
           mem_avail = int(line.split()[1])
+          break
     if mem_total > 0:
       mem_pct = int(round((1.0 - (mem_avail / float(mem_total))) * 100.0))
   except Exception:
@@ -200,20 +247,15 @@ def _read_local_system_stats() -> Dict[str, Any]:
       free_pct = round((st.f_bavail / float(st.f_blocks)) * 100.0, 1)
   except Exception:
     pass
-  try:
-    for entry in os.listdir("/sys/class/thermal"):
-      if not entry.startswith("thermal_zone"):
-        continue
-      tpath = f"/sys/class/thermal/{entry}/temp"
-      try:
-        raw = int(Path(tpath).read_text().strip())
-        c = raw / 1000.0 if abs(raw) > 200 else float(raw)
-        if 15.0 <= c <= 125.0 and c > max_temp_c:
-          max_temp_c = c
-      except Exception:
-        continue
-  except Exception:
-    pass
+  for tpath in THERMAL_TEMP_PATHS:
+    try:
+      with open(tpath, "r") as f:
+        raw = int(f.read().strip())
+      c = raw / 1000.0 if abs(raw) > 200 else float(raw)
+      if 15.0 <= c <= 125.0 and c > max_temp_c:
+        max_temp_c = c
+    except Exception:
+      continue
   return {
     "memoryUsagePercent": mem_pct,
     "maxTempC": round(max_temp_c, 1),
@@ -221,16 +263,7 @@ def _read_local_system_stats() -> Dict[str, Any]:
   }
 
 
-def _write_gpu_opp(opp: int) -> None:
-  try:
-    if GPU_OPP_PATH.exists():
-      GPU_OPP_PATH.write_text(f"{opp}\n")
-  except OSError:
-    pass
-
-
 def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
-  """Ask the Android host watchdog script to stop or start camerahalserver."""
   try:
     CTRL_DIR.mkdir(parents=True, exist_ok=True)
     prev_ack = HAL_ACK_FILE.read_text().strip() if HAL_ACK_FILE.exists() else ""
@@ -250,55 +283,103 @@ def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
   return False
 
 
-MAX_LOG_LINES = 1000
-MAX_LOG_BYTES = 262144
-MAX_LINE_CHARS = 1024
-
-
-def _get_log_version(path: Path) -> str:
+def _get_log_meta(path: Path) -> Tuple[str, int]:
   try:
     st = path.stat()
-    return f"{st.st_mtime_ns}:{st.st_size}"
+    return f"{st.st_mtime_ns}:{st.st_size}", int(st.st_size)
   except OSError:
-    return "0:0"
+    return "0:0", 0
 
 
-def _tail_file(
+def _read_logs_incremental(
   path: Path,
-  max_lines: int = MAX_LOG_LINES,
-  max_bytes: int = MAX_LOG_BYTES,
-  max_line_chars: int = MAX_LINE_CHARS,
-) -> List[str]:
-  max_lines = max(1, min(int(max_lines), MAX_LOG_LINES))
+  offset: Optional[int],
+  limit: int = MAX_LOG_LINES,
+) -> Dict[str, Any]:
+  limit = max(1, min(int(limit), MAX_LOG_LINES))
+  version, size = _get_log_meta(path)
+  if size == 0:
+    return {
+      "version": version,
+      "reset": offset is None or offset > 0,
+      "nextOffset": 0,
+      "limit": limit,
+      "count": 0,
+      "lines": [],
+    }
+
   try:
-    if not path.exists():
-      return []
     with path.open("rb") as f:
-      f.seek(0, os.SEEK_END)
-      size = f.tell()
-      f.seek(max(0, size - max_bytes), os.SEEK_SET)
-      data = f.read().decode("utf-8", errors="replace")
-    raw_lines = data.splitlines()
-    # If we started mid-file, drop the potentially partial first line
-    if size > max_bytes and len(raw_lines) > 1:
-      raw_lines = raw_lines[1:]
-    lines: List[str] = []
-    for ln in raw_lines:
-      s = ln.rstrip()
-      if not s:
-        continue
-      if len(s) > max_line_chars:
-        s = s[: max_line_chars - 3] + "..."
-      lines.append(s)
-    return lines[-max_lines:]
+      if offset is not None and 0 <= offset <= size and (size - offset) <= MAX_LOG_BYTES:
+        # Incremental delta read (usually a few hundred bytes)
+        reset = False
+        f.seek(offset, os.SEEK_SET)
+        raw = f.read(size - offset)
+        # Only advance nextOffset through the last newline so partial lines wait for next read
+        last_nl = raw.rfind(b"\n")
+        if last_nl == -1:
+          return {
+            "version": version,
+            "reset": False,
+            "nextOffset": offset,
+            "limit": limit,
+            "count": 0,
+            "lines": [],
+          }
+        next_offset = offset + last_nl + 1
+        data = raw[: last_nl + 1].decode("utf-8", errors="replace")
+        raw_lines = data.splitlines()
+      else:
+        # Full tail read (initial connect or after log rotation/restart)
+        reset = True
+        start_pos = max(0, size - MAX_LOG_BYTES)
+        f.seek(start_pos, os.SEEK_SET)
+        raw = f.read(size - start_pos)
+        last_nl = raw.rfind(b"\n")
+        if last_nl != -1:
+          next_offset = start_pos + last_nl + 1
+          data = raw[: last_nl + 1].decode("utf-8", errors="replace")
+        else:
+          next_offset = size
+          data = raw.decode("utf-8", errors="replace")
+        raw_lines = data.splitlines()
+        if start_pos > 0 and len(raw_lines) > 1:
+          raw_lines = raw_lines[1:]
   except OSError:
-    return []
+    return {
+      "version": "0:0",
+      "reset": True,
+      "nextOffset": 0,
+      "limit": limit,
+      "count": 0,
+      "lines": [],
+    }
+
+  lines: List[str] = []
+  for ln in raw_lines:
+    s = ln.rstrip()
+    if not s:
+      continue
+    if len(s) > MAX_LINE_CHARS:
+      s = s[: MAX_LINE_CHARS - 3] + "..."
+    lines.append(s)
+  if len(lines) > limit:
+    lines = lines[-limit:]
+
+  return {
+    "version": version,
+    "reset": reset,
+    "nextOffset": next_offset,
+    "limit": limit,
+    "count": len(lines),
+    "lines": lines,
+  }
 
 
 class FrameRateTracker:
   """Tracks exact Hz from monotonic frameId deltas over a sliding window."""
 
-  def __init__(self, window_s: float = 2.0):
+  def __init__(self, window_s: float = 3.0):
     self.window_s = window_s
     self.samples: Deque[Tuple[float, int]] = collections.deque()
 
@@ -314,12 +395,12 @@ class FrameRateTracker:
   def fps(self, now: float) -> float:
     if len(self.samples) < 2:
       return 0.0
-    if now - self.samples[-1][0] > 2.0:
+    if now - self.samples[-1][0] > 3.0:
       return 0.0
     t0, f0 = self.samples[0]
     t1, f1 = self.samples[-1]
     dt = t1 - t0
-    if dt <= 0.05 or f1 <= f0:
+    if dt <= 0.1 or f1 <= f0:
       return 0.0
     return round((f1 - f0) / dt, 1)
 
@@ -332,11 +413,16 @@ class OpenpilotBridge:
     self._state_lock = threading.Lock()
     self._action_lock = threading.Lock()
     self._cond = threading.Condition()
+    self._wakeup_cond = threading.Condition()
     self._stop_event = threading.Event()
 
+    self._active_sse_clients: int = 0
+    self._last_http_demand_mono: float = 0.0
+
     self._proc: Optional[subprocess.Popen] = None
+    self._cached_manager_pid: Optional[int] = None
     self._log_fp = None
-    self._action_state: Optional[str] = None  # "STARTING" | "STOPPING" | None
+    self._action_state: Optional[str] = None
     self._last_action_msg: str = "Ready"
     self._bench_mode: bool = True
     self._configured_gpu_opp: int = int(os.environ.get("INFINIX_GPU_OPP", "10"))
@@ -361,12 +447,7 @@ class OpenpilotBridge:
       "activeCount": 0,
       "totalCount": 0,
       "services": [],
-      "camera": {
-        "online": False,
-        "fps": 0.0,
-        "frameId": 0,
-        "procTimeMs": 0.0,
-      },
+      "camera": {"online": False, "fps": 0.0, "frameId": 0, "procTimeMs": 0.0},
       "model": {
         "online": False,
         "fps": 0.0,
@@ -389,13 +470,9 @@ class OpenpilotBridge:
         "ignitionCan": False,
         "heartbeatLost": False,
       },
-      "system": {
-        "memoryUsagePercent": 0,
-        "maxTempC": 0.0,
-        "freeSpacePercent": 0.0,
-      },
+      "system": {"memoryUsagePercent": 0, "maxTempC": 0.0, "freeSpacePercent": 0.0},
       "logVersion": "0:0",
-      "logs": [],
+      "logSize": 0,
     }
 
     self._telemetry_thread = threading.Thread(
@@ -407,8 +484,28 @@ class OpenpilotBridge:
 
   def shutdown(self) -> None:
     self._stop_event.set()
+    with self._wakeup_cond:
+      self._wakeup_cond.notify_all()
     with self._cond:
       self._cond.notify_all()
+
+  def register_sse_client(self) -> None:
+    with self._wakeup_cond:
+      self._active_sse_clients += 1
+      self._last_http_demand_mono = time.monotonic()
+      self._wakeup_cond.notify_all()
+
+  def unregister_sse_client(self) -> None:
+    with self._wakeup_cond:
+      self._active_sse_clients = max(0, self._active_sse_clients - 1)
+
+  def touch_http_demand(self) -> None:
+    with self._wakeup_cond:
+      self._last_http_demand_mono = time.monotonic()
+      self._wakeup_cond.notify_all()
+
+  def _has_demand(self, now: float) -> bool:
+    return self._active_sse_clients > 0 or (now - self._last_http_demand_mono) < ACTIVE_GRACE_S
 
   def _notify(self) -> None:
     with self._cond:
@@ -418,7 +515,7 @@ class OpenpilotBridge:
     with self._state_lock:
       return dict(self._snapshot)
 
-  def wait_for_update(self, last_seq: int, timeout_s: float = 0.5) -> Dict[str, Any]:
+  def wait_for_update(self, last_seq: int, timeout_s: float = 2.0) -> Dict[str, Any]:
     with self._cond:
       self._cond.wait_for(
         lambda: self._stop_event.is_set() or self._seq > last_seq,
@@ -439,23 +536,22 @@ class OpenpilotBridge:
     self._notify()
 
   def _telemetry_loop(self) -> None:
-    sm = messaging.SubMaster(
-      ["managerState", "deviceState", "pandaStates", "roadCameraState", "modelV2"]
-    )
+    # Lazy-open SubMaster sockets with conflate=True so idle bridge uses ~0% CPU
+    socks: Optional[Dict[str, Any]] = None
+    topics = ("managerState", "deviceState", "pandaStates", "roadCameraState", "modelV2")
+
     last_manager_mono = 0.0
     last_cam_mono = 0.0
     last_model_mono = 0.0
     last_panda_mono = 0.0
     last_dev_mono = 0.0
-    last_proc_check = 0.0
-    last_log_check = 0.0
+    last_proc_scan = 0.0
+    last_sys_read = 0.0
 
-    manager_pids: List[int] = []
-    cached_logs: List[str] = []
-    cached_log_version: str = "0:0"
     cached_services: List[Dict[str, Any]] = []
     cached_started = False
-    cached_system = {"memoryUsagePercent": 0, "maxTempC": 0.0, "freeSpacePercent": 0.0}
+    cached_system = _read_local_system_stats()
+    cached_gpu_opp = _read_gpu_opp()
     cached_cam = {"online": False, "fps": 0.0, "frameId": 0, "procTimeMs": 0.0}
     cached_model = {
       "online": False,
@@ -479,24 +575,28 @@ class OpenpilotBridge:
       "ignitionCan": False,
       "heartbeatLost": False,
     }
-    last_publish_mono = 0.0
 
     while not self._stop_event.is_set():
-      try:
-        sm.update(50)
-      except Exception:
-        time.sleep(0.2)
+      now = time.monotonic()
+
+      # Sleep completely (~0% CPU) when no UI client is connected
+      if not self._has_demand(now):
+        with self._wakeup_cond:
+          self._wakeup_cond.wait_for(
+            lambda: self._stop_event.is_set() or self._has_demand(time.monotonic()),
+            timeout=5.0,
+          )
         continue
 
-      now = time.monotonic()
-      important_change = False
+      if socks is None:
+        socks = {t: messaging.sub_sock(t, conflate=True) for t in topics}
 
-      if sm.updated["managerState"]:
+      # Non-blocking read of ONLY the 1 latest message per topic (conflate=True)
+      msg_mgr = messaging.recv_one_or_none(socks["managerState"])
+      if msg_mgr is not None:
         last_manager_mono = now
-        important_change = True
-        raw_procs = sm["managerState"].processes
         parsed: List[Dict[str, Any]] = []
-        for p in raw_procs:
+        for p in msg_mgr.managerState.processes:
           parsed.append(
             {
               "name": str(p.name),
@@ -509,9 +609,10 @@ class OpenpilotBridge:
         parsed.sort(key=lambda x: (not x["running"], not x["shouldBeRunning"], x["name"]))
         cached_services = parsed
 
-      if sm.updated["roadCameraState"]:
+      msg_cam = messaging.recv_one_or_none(socks["roadCameraState"])
+      if msg_cam is not None:
         last_cam_mono = now
-        rc = sm["roadCameraState"]
+        rc = msg_cam.roadCameraState
         fid = int(rc.frameId)
         self._cam_fps.record(now, fid)
         cached_cam = {
@@ -521,9 +622,10 @@ class OpenpilotBridge:
           "procTimeMs": round(float(rc.processingTime) * 1000.0, 2),
         }
 
-      if sm.updated["modelV2"]:
+      msg_mod = messaging.recv_one_or_none(socks["modelV2"])
+      if msg_mod is not None:
         last_model_mono = now
-        m = sm["modelV2"]
+        m = msg_mod.modelV2
         fid = int(m.frameId)
         self._model_fps.record(now, fid)
         cached_model = {
@@ -535,9 +637,10 @@ class OpenpilotBridge:
           "frameDropPerc": round(float(m.frameDropPerc), 2),
         }
 
-      if sm.updated["pandaStates"]:
+      msg_pan = messaging.recv_one_or_none(socks["pandaStates"])
+      if msg_pan is not None:
         last_panda_mono = now
-        ps_list = list(sm["pandaStates"])
+        ps_list = list(msg_pan.pandaStates)
         if ps_list:
           ps = ps_list[0]
           ptype = str(ps.pandaType)
@@ -559,9 +662,10 @@ class OpenpilotBridge:
           cached_panda["online"] = False
           cached_panda["count"] = 0
 
-      if sm.updated["deviceState"]:
+      msg_dev = messaging.recv_one_or_none(socks["deviceState"])
+      if msg_dev is not None:
         last_dev_mono = now
-        ds = sm["deviceState"]
+        ds = msg_dev.deviceState
         cached_started = bool(ds.started)
         cached_system = {
           "memoryUsagePercent": int(ds.memoryUsagePercent),
@@ -569,27 +673,31 @@ class OpenpilotBridge:
           "freeSpacePercent": round(float(ds.freeSpacePercent), 1),
         }
 
-      # Check OS process state & log tail at ~2 Hz
-      if now - last_proc_check >= 0.5:
-        last_proc_check = now
-        if self._proc is not None and self._proc.poll() is not None:
-          self._proc = None
-        manager_pids = _find_manager_pids()
+      # O(1) cached manager PID check; only scan /proc at most once every 5s when missing
+      if self._proc is not None and self._proc.poll() is not None:
+        self._proc = None
+      if not _is_manager_pid_alive(self._cached_manager_pid):
+        self._cached_manager_pid = None
+        if now - last_proc_scan >= 5.0:
+          last_proc_scan = now
+          pids = _scan_manager_pids()
+          self._cached_manager_pid = pids[0] if pids else None
 
-      if now - last_log_check >= 1.0:
-        last_log_check = now
-        cached_log_version = _get_log_version(MANAGER_LOG_FILE)
-        cached_logs = _tail_file(MANAGER_LOG_FILE, max_lines=20, max_bytes=16384)
-        if not ((now - last_dev_mono) < 4.0 and last_dev_mono > 0):
+      # Refresh system RAM/temp + GPU OPP every 3 seconds (cached thermal paths)
+      if now - last_sys_read >= 3.0:
+        last_sys_read = now
+        cached_gpu_opp = _read_gpu_opp()
+        if not ((now - last_dev_mono) < 5.0 and last_dev_mono > 0):
           cached_system = _read_local_system_stats()
 
-      manager_online = (now - last_manager_mono) < 3.5 and last_manager_mono > 0
-      cam_online = (now - last_cam_mono) < 2.5 and last_cam_mono > 0
-      model_online = (now - last_model_mono) < 2.5 and last_model_mono > 0
-      panda_online = (now - last_panda_mono) < 3.5 and last_panda_mono > 0 and cached_panda.get("type") != "unknown"
-      dev_online = (now - last_dev_mono) < 4.0 and last_dev_mono > 0
+      log_ver, log_size = _get_log_meta(MANAGER_LOG_FILE)
 
-      openpilot_running = bool(manager_pids) or manager_online
+      manager_online = (now - last_manager_mono) < 4.5 and last_manager_mono > 0
+      cam_online = (now - last_cam_mono) < 3.5 and last_cam_mono > 0
+      model_online = (now - last_model_mono) < 3.5 and last_model_mono > 0
+      panda_online = (now - last_panda_mono) < 4.5 and last_panda_mono > 0 and cached_panda.get("type") != "unknown"
+      dev_online = (now - last_dev_mono) < 5.0 and last_dev_mono > 0
+      openpilot_running = (self._cached_manager_pid is not None) or manager_online
 
       if not cam_online:
         cached_cam = {**cached_cam, "online": False, "fps": 0.0}
@@ -605,69 +713,66 @@ class OpenpilotBridge:
         cached_panda = {**cached_panda, "online": False}
 
       if not openpilot_running and not manager_online:
-        # Clear stale running flags when managerd is stopped
-        cached_services = [
-          {**s, "running": False, "pid": 0}
-          for s in cached_services
-        ]
+        cached_services = [{**s, "running": False, "pid": 0} for s in cached_services]
         cached_started = False
         self._cam_fps.clear()
         self._model_fps.clear()
 
-      if important_change or (now - last_publish_mono) >= 0.45:
-        last_publish_mono = now
-        with self._state_lock:
-          if self._action_state in ("STARTING", "STOPPING"):
-            derived_state = self._action_state
-          elif openpilot_running:
-            derived_state = "RUNNING"
-          else:
-            derived_state = "STOPPED"
+      with self._state_lock:
+        if self._action_state in ("STARTING", "STOPPING"):
+          derived_state = self._action_state
+        elif openpilot_running:
+          derived_state = "RUNNING"
+        else:
+          derived_state = "STOPPED"
 
-          active_count = sum(1 for s in cached_services if s["running"])
-          self._seq += 1
-          self._snapshot = {
-            "seq": self._seq,
-            "timestampMs": int(time.time() * 1000),
-            "state": derived_state,
-            "openpilotRunning": openpilot_running,
-            "managerPid": manager_pids[0] if manager_pids else None,
-            "managerOnline": manager_online,
-            "managerLastSeenMs": int((now - last_manager_mono) * 1000) if last_manager_mono > 0 else None,
-            "started": cached_started if dev_online else (openpilot_running and self._bench_mode),
-            "benchMode": self._bench_mode,
-            "gpuOpp": self._configured_gpu_opp,
-            "gpuOppCurrent": _read_gpu_opp(),
-            "lastAction": self._last_action_msg,
-            "activeCount": active_count,
-            "totalCount": len(cached_services),
-            "services": list(cached_services),
-            "camera": dict(cached_cam),
-            "model": dict(cached_model),
-            "panda": dict(cached_panda),
-            "system": dict(cached_system),
-            "logVersion": cached_log_version,
-            "logs": list(cached_logs),
-          }
-        self._notify()
+        active_count = sum(1 for s in cached_services if s["running"])
+        self._seq += 1
+        self._snapshot = {
+          "seq": self._seq,
+          "timestampMs": int(time.time() * 1000),
+          "state": derived_state,
+          "openpilotRunning": openpilot_running,
+          "managerPid": self._cached_manager_pid,
+          "managerOnline": manager_online,
+          "managerLastSeenMs": int((now - last_manager_mono) * 1000) if last_manager_mono > 0 else None,
+          "started": cached_started if dev_online else (openpilot_running and self._bench_mode),
+          "benchMode": self._bench_mode,
+          "gpuOpp": self._configured_gpu_opp,
+          "gpuOppCurrent": cached_gpu_opp,
+          "lastAction": self._last_action_msg,
+          "activeCount": active_count,
+          "totalCount": len(cached_services),
+          "services": list(cached_services),
+          "camera": dict(cached_cam),
+          "model": dict(cached_model),
+          "panda": dict(cached_panda),
+          "system": dict(cached_system),
+          "logVersion": log_ver,
+          "logSize": log_size,
+        }
+      self._notify()
+
+      # Sleep 1.0s between ticks (interruptible on shutdown)
+      self._stop_event.wait(POLL_INTERVAL_S)
 
   def start_openpilot(
     self, bench_mode: Optional[bool] = None, gpu_opp: Optional[int] = None
   ) -> Dict[str, Any]:
+    self.touch_http_demand()
     with self._action_lock:
       if bench_mode is not None:
         self._bench_mode = bool(bench_mode)
       if gpu_opp is not None:
         self._configured_gpu_opp = int(gpu_opp)
 
-      existing = _find_manager_pids()
+      existing = _scan_manager_pids()
       if existing:
+        self._cached_manager_pid = existing[0]
         self._set_action_status(None, f"Already running (manager PID {existing[0]})")
         return {"ok": True, "alreadyRunning": True, "status": self.get_snapshot()}
 
       self._set_action_status("STARTING", "Stopping Android camera HAL & starting legacypilot...")
-
-      # Stop Android camerahalserver so camsv_camerad can claim MTK CAMSV
       _request_host_hal("stop", timeout_s=2.5)
 
       env = os.environ.copy()
@@ -705,19 +810,19 @@ class OpenpilotBridge:
         self._set_action_status(None, f"Failed to start: {e}")
         return {"ok": False, "error": str(e), "status": self.get_snapshot()}
 
-      # Wait briefly for manager.py to appear
       deadline = time.monotonic() + 8.0
       started_pid = None
       while time.monotonic() < deadline:
-        pids = _find_manager_pids()
+        pids = _scan_manager_pids()
         if pids:
           started_pid = pids[0]
           break
         if self._proc is not None and self._proc.poll() is not None:
           break
-        time.sleep(0.2)
+        time.sleep(0.25)
 
       if started_pid is not None:
+        self._cached_manager_pid = started_pid
         self._set_action_status(
           None,
           f"Started legacypilot (PID {started_pid}, bench={'ON' if self._bench_mode else 'OFF'}, OPP={self._configured_gpu_opp})",
@@ -729,31 +834,28 @@ class OpenpilotBridge:
       return {"ok": False, "error": f"manager.py did not stay up (exit={rc})", "status": self.get_snapshot()}
 
   def stop_openpilot(self, restore_camera_hal: bool = True) -> Dict[str, Any]:
+    self.touch_http_demand()
     with self._action_lock:
       self._set_action_status("STOPPING", "Stopping legacypilot manager & services...")
 
-      # 1) Send SIGINT to our process group and any running manager.py so manager shuts down cleanly
       if self._proc is not None and self._proc.poll() is None:
         try:
           os.killpg(os.getpgid(self._proc.pid), signal.SIGINT)
         except OSError:
           pass
 
-      for pid in _find_manager_pids():
+      for pid in _scan_manager_pids():
         try:
           os.kill(pid, signal.SIGINT)
         except OSError:
           pass
 
-      # 2) Wait up to 6s for graceful shutdown
       deadline = time.monotonic() + 6.0
       while time.monotonic() < deadline:
-        remaining = _find_legacypilot_pids()
-        if not remaining:
+        if not _find_legacypilot_pids():
           break
-        time.sleep(0.25)
+        time.sleep(0.3)
 
-      # 3) SIGTERM any stragglers
       remaining = _find_legacypilot_pids()
       if remaining:
         for pid, _ in remaining:
@@ -763,7 +865,6 @@ class OpenpilotBridge:
             pass
         time.sleep(1.5)
 
-      # 4) SIGKILL anything still stuck
       remaining = _find_legacypilot_pids()
       if remaining:
         for pid, _ in remaining:
@@ -780,10 +881,8 @@ class OpenpilotBridge:
           pass
         self._proc = None
 
-      # 5) Restore Mali GPU DVFS so device idles cool
+      self._cached_manager_pid = None
       _write_gpu_opp(-1)
-
-      # 6) Restore Android camerahalserver if requested
       if restore_camera_hal:
         _request_host_hal("start", timeout_s=2.0)
 
@@ -841,7 +940,6 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
   protocol_version = "HTTP/1.1"
 
   def log_message(self, format: str, *args: Any) -> None:
-    # Keep bridge log clean
     pass
 
   def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
@@ -873,7 +971,8 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
     self.end_headers()
 
   def do_GET(self) -> None:
-    path = urlparse(self.path).path
+    parsed_url = urlparse(self.path)
+    path = parsed_url.path
     if path == "/" or path == "/index.html":
       body = INDEX_HTML.encode("utf-8")
       self.send_response(200)
@@ -888,26 +987,25 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
       return
 
     if path == "/api/status":
+      BRIDGE.touch_http_demand()
       self._send_json(200, BRIDGE.get_snapshot())
       return
 
     if path == "/api/logs":
-      qs = parse_qs(urlparse(self.path).query)
+      qs = parse_qs(parsed_url.query)
       try:
         limit = int(qs.get("limit", [str(MAX_LOG_LINES)])[0])
       except ValueError:
         limit = MAX_LOG_LINES
-      limit = max(1, min(limit, MAX_LOG_LINES))
-      lines = _tail_file(MANAGER_LOG_FILE, max_lines=limit)
-      self._send_json(
-        200,
-        {
-          "version": _get_log_version(MANAGER_LOG_FILE),
-          "limit": limit,
-          "count": len(lines),
-          "lines": lines,
-        },
-      )
+      offset: Optional[int] = None
+      if "offset" in qs:
+        try:
+          val = int(qs["offset"][0])
+          if val >= 0:
+            offset = val
+        except ValueError:
+          offset = None
+      self._send_json(200, _read_logs_incremental(MANAGER_LOG_FILE, offset=offset, limit=limit))
       return
 
     if path == "/api/stream":
@@ -919,16 +1017,22 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
       self.send_header("Access-Control-Allow-Origin", "*")
       self.end_headers()
 
+      BRIDGE.register_sse_client()
       last_seq = -1
       try:
         while not BRIDGE._stop_event.is_set():
-          snap = BRIDGE.get_snapshot() if last_seq == -1 else BRIDGE.wait_for_update(last_seq, timeout_s=1.0)
-          last_seq = snap.get("seq", last_seq)
+          snap = BRIDGE.wait_for_update(last_seq, timeout_s=2.0)
+          cur_seq = snap.get("seq", last_seq)
+          if cur_seq == last_seq:
+            continue
+          last_seq = cur_seq
           line = f"data: {json.dumps(snap, separators=(',', ':'))}\n\n".encode("utf-8")
           self.wfile.write(line)
           self.wfile.flush()
       except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
         pass
+      finally:
+        BRIDGE.unregister_sse_client()
       return
 
     self._send_json(404, {"ok": False, "error": f"Unknown endpoint: {path}"})
@@ -938,22 +1042,17 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
     body = self._read_json_body()
 
     if path == "/api/start":
-      bench = body.get("benchMode")
-      gpu_opp = body.get("gpuOpp")
-      result = BRIDGE.start_openpilot(bench_mode=bench, gpu_opp=gpu_opp)
+      result = BRIDGE.start_openpilot(bench_mode=body.get("benchMode"), gpu_opp=body.get("gpuOpp"))
       self._send_json(200 if result.get("ok") else 500, result)
       return
 
     if path == "/api/stop":
-      restore_hal = body.get("restoreCameraHal", True)
-      result = BRIDGE.stop_openpilot(restore_camera_hal=bool(restore_hal))
+      result = BRIDGE.stop_openpilot(restore_camera_hal=bool(body.get("restoreCameraHal", True)))
       self._send_json(200, result)
       return
 
     if path == "/api/restart":
-      bench = body.get("benchMode")
-      gpu_opp = body.get("gpuOpp")
-      result = BRIDGE.restart_openpilot(bench_mode=bench, gpu_opp=gpu_opp)
+      result = BRIDGE.restart_openpilot(bench_mode=body.get("benchMode"), gpu_opp=body.get("gpuOpp"))
       self._send_json(200 if result.get("ok") else 500, result)
       return
 
