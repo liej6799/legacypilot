@@ -175,11 +175,13 @@ void run_model(ModelState &model, VisionIpcClient &vipc_client_main, VisionIpcCl
 
 int main(int argc, char **argv) {
 
-  int ret;
-  ret = util::set_realtime_priority(54);
-  assert(ret == 0);
-  util::set_core_affinity({2});
-  assert(ret == 0);
+  if (!Hardware::PC()) {
+    int ret = util::set_realtime_priority(54);
+    assert(ret == 0);
+    util::set_core_affinity({2});
+  } else {
+    util::set_realtime_priority(54);
+  }
 
   bool main_wide_camera = false;
   bool use_extra_client = false;  // set for single camera mode

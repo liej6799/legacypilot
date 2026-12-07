@@ -321,13 +321,18 @@ else:
 Export('envCython')
 
 # Qt build environment
+import shutil
+HAS_QT = (arch in ["Darwin", "earch64"]) or (shutil.which("qmake") is not None and not os.environ.get("NO_UI"))
 qt_env = env.Clone()
 qt_modules = ["Widgets", "Gui", "Core", "Network", "Concurrent", "Multimedia", "Quick", "Qml", "QuickWidgets", "Location", "Positioning"]
 if arch != "earch64":
   qt_modules += ["DBus", "Xml"]
 
 qt_libs = []
-if arch == "Darwin":
+qt_dirs = []
+if not HAS_QT:
+  qt_env['QTDIR'] = ""
+elif arch == "Darwin":
   qt_env['QTDIR'] = f"{brew_prefix}/opt/qt@5"
   qt_dirs = [
     os.path.join(qt_env['QTDIR'], "include"),
@@ -362,29 +367,30 @@ else:
     qt_env.PrependENVPath('PATH', Dir("#third_party/qt5/larch64/bin/").abspath)
   elif arch != "Darwin":
     qt_libs += ["GL"]
-qt_env['QT3DIR'] = qt_env['QTDIR']
+if HAS_QT:
+  qt_env['QT3DIR'] = qt_env['QTDIR']
 
-# compatibility for older SCons versions
-try:
-  qt_env.Tool('qt3')
-except SCons.Errors.UserError:
-  qt_env.Tool('qt')
+  # compatibility for older SCons versions
+  try:
+    qt_env.Tool('qt3')
+  except SCons.Errors.UserError:
+    qt_env.Tool('qt')
 
-qt_env['CPPPATH'] += qt_dirs + ["#selfdrive/ui/qt/"]
-qt_flags = [
-  "-D_REENTRANT",
-  "-DQT_NO_DEBUG",
-  "-DQT_WIDGETS_LIB",
-  "-DQT_GUI_LIB",
-  "-DQT_QUICK_LIB",
-  "-DQT_QUICKWIDGETS_LIB",
-  "-DQT_QML_LIB",
-  "-DQT_CORE_LIB",
-  "-DQT_MESSAGELOGCONTEXT",
-]
-qt_env['CXXFLAGS'] += qt_flags
-qt_env['LIBPATH'] += ['#selfdrive/ui']
-qt_env['LIBS'] = qt_libs
+  qt_env['CPPPATH'] += qt_dirs + ["#selfdrive/ui/qt/"]
+  qt_flags = [
+    "-D_REENTRANT",
+    "-DQT_NO_DEBUG",
+    "-DQT_WIDGETS_LIB",
+    "-DQT_GUI_LIB",
+    "-DQT_QUICK_LIB",
+    "-DQT_QUICKWIDGETS_LIB",
+    "-DQT_QML_LIB",
+    "-DQT_CORE_LIB",
+    "-DQT_MESSAGELOGCONTEXT",
+  ]
+  qt_env['CXXFLAGS'] += qt_flags
+  qt_env['LIBPATH'] += ['#selfdrive/ui']
+  qt_env['LIBS'] = qt_libs
 
 if GetOption("clazy"):
   checks = [
@@ -425,6 +431,10 @@ else:
   cereal = [File('#cereal/libcereal.a')]
   messaging = [File('#cereal/libmessaging.a')]
   visionipc = [File('#cereal/libvisionipc.a')]
+  if arch == "aarch64":
+    # Override VisionBuf with zero-copy DMA-BUF (/dev/dma_heap/mtk_mm) + Mali OpenCL (clImportMemoryARM)
+    visionbuf_dmabuf_obj = env.SharedObject('#common/visionbuf_dmabuf_cl.cc')
+    visionipc = [visionbuf_dmabuf_obj] + visionipc
 
 Export('cereal', 'messaging', 'visionipc')
 
@@ -475,15 +485,15 @@ if arch != "Darwin":
 # Build openpilot
 
 # build submodules
-if arch != "earch64":
+HAS_ARM_NONE_EABI = shutil.which("arm-none-eabi-gcc") is not None
+if arch != "earch64" and HAS_ARM_NONE_EABI:
   SConscript(['body/board/SConscript'])
 
 SConscript([
 #   'body/board/SConscript',
   'cereal/SConscript',
   'opendbc/can/SConscript',
-  'panda/SConscript',
-])
+] + (['panda/SConscript'] if HAS_ARM_NONE_EABI else []))
 
 SConscript(['third_party/SConscript'])
 
@@ -499,9 +509,10 @@ SConscript(['selfdrive/locationd/SConscript'])
 # SConscript(['selfdrive/navd/SConscript'])
 SConscript(['selfdrive/hybrid_modeld/SConscript'])
 SConscript(['selfdrive/legacy_modeld/SConscript'])
-SConscript(['selfdrive/ui/SConscript'])
+if HAS_QT:
+  SConscript(['selfdrive/ui/SConscript'])
 
-if (arch in ['x86_64', 'aarch64', 'Darwin'] and Dir('#tools/cabana/').exists()) or GetOption('extras'):
+if HAS_QT and ((arch in ['x86_64', 'aarch64', 'Darwin'] and Dir('#tools/cabana/').exists()) or GetOption('extras')):
   SConscript(['tools/replay/SConscript'])
   SConscript(['tools/cabana/SConscript'])
 

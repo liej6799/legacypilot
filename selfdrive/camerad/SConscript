@@ -13,3 +13,7 @@ if arch == "earch64":
       'imgproc/utils.cc',
       cameras,
     ], LIBS=libs)
+elif arch == "aarch64":
+  # Direct MediaTek CAMSV -> Mali OpenCL DMA-BUF -> VisionIPC camerad
+  camsv_libs = ['m', 'pthread', 'dl', common, cereal, messaging, visionipc, 'OpenCL', 'zmq', 'capnp', 'kj']
+  env.Program('camerad', ['camsv_camerad.cc'], LIBS=camsv_libs)
