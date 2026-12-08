@@ -498,6 +498,9 @@ void AnnotatedCameraWidget::updateFrameMat() {
   // 1) Put (0, 0) in the middle of the video
   // 2) Apply same scaling as video
   // 3) Put (0, 0) in top left corner of video
+  if (active_stream_type == VISION_STREAM_ROAD) {
+    s->road_intrinsics = intrinsic_matrix;
+  }
   s->car_space_transform.reset();
   s->car_space_transform.translate(w / 2 - x_offset, h / 2 - y_offset)
       .scale(zoom, zoom)

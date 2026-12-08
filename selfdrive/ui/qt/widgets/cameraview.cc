@@ -13,10 +13,12 @@
 #include <QOffscreenSurface>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <string>
 #include <utility>
+#include "common/transformations/camera_intrinsics.h"
 
 namespace {
 
@@ -233,8 +235,8 @@ void CameraWidget::updateFrameMat() {
         intrinsic_matrix = ECAM_INTRINSIC_MATRIX;
         zoom = 2.0;
       } else {
-        intrinsic_matrix = FCAM_INTRINSIC_MATRIX;
-        zoom = 1.1;
+        intrinsic_matrix = road_camera_intrinsics(stream_width, stream_height, FCAM_INTRINSIC_MATRIX);
+        zoom = std::max({1.1f, w / (2 * intrinsic_matrix.v[2]), h / (2 * intrinsic_matrix.v[5])});
       }
       const vec3 inf = {{1000., 0., 0.}};
       const vec3 Ep = matvecmul3(calibration, inf);
@@ -243,8 +245,8 @@ void CameraWidget::updateFrameMat() {
       float x_offset_ = (Kep.v[0] / Kep.v[2] - intrinsic_matrix.v[2]) * zoom;
       float y_offset_ = (Kep.v[1] / Kep.v[2] - intrinsic_matrix.v[5]) * zoom;
 
-      float max_x_offset = intrinsic_matrix.v[2] * zoom - w / 2 - 5;
-      float max_y_offset = intrinsic_matrix.v[5] * zoom - h / 2 - 5;
+      float max_x_offset = std::max(0.0f, intrinsic_matrix.v[2] * zoom - w / 2 - 5);
+      float max_y_offset = std::max(0.0f, intrinsic_matrix.v[5] * zoom - h / 2 - 5);
 
       x_offset = std::clamp(x_offset_, -max_x_offset, max_x_offset);
       y_offset = std::clamp(y_offset_, -max_y_offset, max_y_offset);

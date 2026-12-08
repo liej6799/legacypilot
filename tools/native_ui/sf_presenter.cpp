@@ -56,11 +56,11 @@
 #define EGL_DMA_BUF_PLANE2_OFFSET_EXT 0x3279
 #define EGL_DMA_BUF_PLANE2_PITCH_EXT 0x327A
 #endif
-#ifndef EGL_ITU_REC709_EXT
+#ifndef EGL_ITU_REC601_EXT
 #define EGL_YUV_COLOR_SPACE_HINT_EXT 0x327B
 #define EGL_SAMPLE_RANGE_HINT_EXT 0x327C
-#define EGL_ITU_REC709_EXT 0x3280
-#define EGL_YUV_FULL_RANGE_EXT 0x3282
+#define EGL_ITU_REC601_EXT 0x327F
+#define EGL_YUV_NARROW_RANGE_EXT 0x3283
 #endif
 
 static volatile sig_atomic_t g_running = 1;
@@ -514,21 +514,25 @@ int main(int argc, char** argv) {
   const char* cam_r8_oes_fs =
       "#version 300 es\n"
       "#extension GL_OES_EGL_image_external_essl3 : require\n"
-      "precision mediump float;\n"
+      "precision highp float;\n"
+      "precision highp int;\n"
       "in vec2 vUv;\n"
       "uniform samplerExternalOES uTex;\n"
-      "uniform vec2 uDim;\n"  // (1928.0, 1208.0)
+      "uniform vec2 uDim;\n"
       "out vec4 fragColor;\n"
+      "float readByte(int offset, int width, vec2 packedSize) {\n"
+      "  ivec2 px = ivec2(offset % width, offset / width);\n"
+      "  return texture(uTex, (vec2(px) + 0.5) / packedSize).r * 255.0;\n"
+      "}\n"
       "void main() {\n"
-      "  float totalH = uDim.y * 1.5;\n"
-      "  vec2 px = floor(clamp(vUv, 0.0, 0.9999) * uDim);\n"
-      "  float y = texture(uTex, vec2((px.x + 0.5) / uDim.x, (px.y + 0.5) / totalH)).r;\n"
-      "  float cy = floor(px.y * 0.5);\n"
-      "  float cx = floor(px.x * 0.5) + mod(cy, 2.0) * (uDim.x * 0.5);\n"
-      "  float uRow = uDim.y + floor(cy * 0.5);\n"
-      "  float vRow = uDim.y * 1.25 + floor(cy * 0.5);\n"
-      "  float u = texture(uTex, vec2((cx + 0.5) / uDim.x, (uRow + 0.5) / totalH)).r - 0.5;\n"
-      "  float v = texture(uTex, vec2((cx + 0.5) / uDim.x, (vRow + 0.5) / totalH)).r - 0.5;\n"
+      "  ivec2 dim = ivec2(uDim);\n"
+      "  ivec2 px = clamp(ivec2(vUv * uDim), ivec2(0), dim - 1);\n"
+      "  vec2 packedSize = vec2(dim.x, dim.y + dim.y / 2);\n"
+      "  int lumaSize = dim.x * dim.y;\n"
+      "  int chromaIndex = (px.y / 2) * (dim.x / 2) + px.x / 2;\n"
+      "  float y = (readByte(px.y * dim.x + px.x, dim.x, packedSize) - 16.0) / 219.0;\n"
+      "  float u = (readByte(lumaSize + chromaIndex, dim.x, packedSize) - 128.0) / 224.0;\n"
+      "  float v = (readByte(lumaSize + lumaSize / 4 + chromaIndex, dim.x, packedSize) - 128.0) / 224.0;\n"
       "  float r = y + 1.402 * v;\n"
       "  float g = y - 0.344136 * u - 0.714136 * v;\n"
       "  float b = y + 1.772 * u;\n"
@@ -545,9 +549,9 @@ int main(int argc, char** argv) {
       "uniform sampler2D uTexV;\n"
       "out vec4 fragColor;\n"
       "void main() {\n"
-      "  float y = texture(uTexY, vUv).r;\n"
-      "  float u = texture(uTexU, vUv).r - 0.5;\n"
-      "  float v = texture(uTexV, vUv).r - 0.5;\n"
+      "  float y = (texture(uTexY, vUv).r * 255.0 - 16.0) / 219.0;\n"
+      "  float u = (texture(uTexU, vUv).r * 255.0 - 128.0) / 224.0;\n"
+      "  float v = (texture(uTexV, vUv).r * 255.0 - 128.0) / 224.0;\n"
       "  float r = y + 1.402 * v;\n"
       "  float g = y - 0.344136 * u - 0.714136 * v;\n"
       "  float b = y + 1.772 * u;\n"
@@ -957,12 +961,16 @@ int main(int argc, char** argv) {
                 EGL_DMA_BUF_PLANE2_FD_EXT, cs.fd,
                 EGL_DMA_BUF_PLANE2_OFFSET_EXT, (EGLint)cs.v_offset,
                 EGL_DMA_BUF_PLANE2_PITCH_EXT, (EGLint)(cs.stride / 2),
+                EGL_YUV_COLOR_SPACE_HINT_EXT, EGL_ITU_REC601_EXT,
+                EGL_SAMPLE_RANGE_HINT_EXT, EGL_YUV_NARROW_RANGE_EXT,
                 EGL_NONE,
             };
             cs.egl_image = eglCreateImageKHR_fn(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, img_attribs);
             if (cs.egl_image != EGL_NO_IMAGE_KHR) {
               cs.zero_copy_mode = 1;
-            } else {
+            } else if (cs.stride == cs.width && cs.y_offset == 0 &&
+                       cs.u_offset == cs.width * cs.height &&
+                       cs.v_offset == cs.u_offset + cs.width * cs.height / 4) {
               // Fallback: single-plane R8 zero-copy DMA-BUF at offset 0 (width x height*1.5)
               const EGLint r8_attribs[] = {
                   EGL_WIDTH, (EGLint)cs.width,

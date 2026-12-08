@@ -18,7 +18,7 @@
 
 ExitHandler do_exit;
 
-mat3 update_calibration(Eigen::Vector3d device_from_calib_euler, bool wide_camera, bool bigmodel_frame) {
+mat3 update_calibration(Eigen::Vector3d device_from_calib_euler, const mat3 &intrinsics, bool bigmodel_frame) {
   /*
      import numpy as np
      from common.transformations.model import medmodel_frame_from_calib_frame
@@ -41,7 +41,7 @@ mat3 update_calibration(Eigen::Vector3d device_from_calib_euler, bool wide_camer
      1.0,  0.0,  0.0).finished();
 
 
-  const auto cam_intrinsics = Eigen::Matrix<float, 3, 3, Eigen::RowMajor>(wide_camera ? ECAM_INTRINSIC_MATRIX.v : FCAM_INTRINSIC_MATRIX.v);
+  const auto cam_intrinsics = Eigen::Matrix<float, 3, 3, Eigen::RowMajor>(intrinsics.v);
   Eigen::Matrix<float, 3, 3, Eigen::RowMajor>  device_from_calib = euler2rot(device_from_calib_euler).cast <float> ();
   auto calib_from_model = bigmodel_frame ? calib_from_sbigmodel : calib_from_medmodel;
   auto camera_from_calib = cam_intrinsics * view_from_device * device_from_calib;
@@ -128,8 +128,9 @@ void run_model(ModelState &model, VisionIpcClient &vipc_client_main, VisionIpcCl
       for (int i=0; i<3; i++) {
         device_from_calib_euler(i) = rpy_calib[i];
       }
-      model_transform_main = update_calibration(device_from_calib_euler, main_wide_camera, false);
-      model_transform_extra = update_calibration(device_from_calib_euler, false, true);
+      const mat3 &road_intrinsics = road_camera_intrinsics(buf_main->width, buf_main->height, FCAM_INTRINSIC_MATRIX);
+      model_transform_main = update_calibration(device_from_calib_euler, main_wide_camera ? ECAM_INTRINSIC_MATRIX : road_intrinsics, false);
+      model_transform_extra = update_calibration(device_from_calib_euler, road_intrinsics, true);
       live_calib_seen = true;
     }
 

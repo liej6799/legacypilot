@@ -5,7 +5,7 @@
  * Zero-copy pipeline:
  *   sensor0 -> seninf-2 -> mtk-cam camsv-0 -> /dev/video151 (MTISP 10-bit RAW DMA-BUF)
  *     -> Mali-G610 OpenCL (clImportMemoryARM DMA-BUF -> DMA-BUF debayer + AWB + sRGB -> planar I420)
- *     -> VisionBuf (/dev/dma_heap/mtk_mm DMA-BUF, 1928x1208 I420)
+ *     -> VisionBuf (/dev/dma_heap/mtk_mm DMA-BUF, 1164x874 I420)
  *     -> VisionIPC (VISION_STREAM_ROAD) + cereal roadCameraState
  *
  * Falls back cleanly to 4-thread CPU debayer if Mali OpenCL / DMA-BUF import is unavailable
@@ -14,8 +14,8 @@
  * Environment overrides:
  *   CAMSV_SENSOR      sensor entity name (default: "sensor0")
  *   CAMSV_UNIT        camsv entity name  (default: "mtk-cam camsv-0")
- *   CAMSV_WIDTH       output I420 width  (default: 1928)
- *   CAMSV_HEIGHT      output I420 height (default: 1208)
+ *   CAMSV_WIDTH       output I420 width  (default: 1164)
+ *   CAMSV_HEIGHT      output I420 height (default: 874)
  *   CAMSV_TARGET_FPS  publish FPS        (default: 20, matching openpilot DT_MDL)
  *   CAMSV_FOCUS_DAC   VCM DAC 0..1023    (default: 425; -1 to disable VCM)
  *   CAMSV_EXP_MAX     max exposure lines (default: 4800 -> keeps full 30 fps)
@@ -56,6 +56,7 @@
 #include "cereal/visionipc/visionipc_server.h"
 #include "common/swaglog.h"
 #include "common/timing.h"
+#include "common/transformations/camera_intrinsics.h"
 
 namespace {
 
@@ -722,8 +723,14 @@ int main() {
 
   const char *sensor_name = env_str("CAMSV_SENSOR", "sensor0");
   const char *camsv_name = env_str("CAMSV_UNIT", "mtk-cam camsv-0");
-  const uint32_t out_w = static_cast<uint32_t>(env_int("CAMSV_WIDTH", 1928));
-  const uint32_t out_h = static_cast<uint32_t>(env_int("CAMSV_HEIGHT", 1208));
+  const int width = env_int("CAMSV_WIDTH", COMMA_TWO_ROAD_WIDTH);
+  const int height = env_int("CAMSV_HEIGHT", COMMA_TWO_ROAD_HEIGHT);
+  if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
+    LOGE("CAMSV output dimensions must be positive and even for I420");
+    return 1;
+  }
+  const uint32_t out_w = width;
+  const uint32_t out_h = height;
   const int target_fps = std::clamp(env_int("CAMSV_TARGET_FPS", 20), 5, 30);
   const int focus_dac = env_int("CAMSV_FOCUS_DAC", 425);
   const int exp_max = std::clamp(env_int("CAMSV_EXP_MAX", 4800), 200, 30000);

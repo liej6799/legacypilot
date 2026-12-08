@@ -2,6 +2,7 @@
 
 #include <array>
 #include "common/mat.h"
+#include "common/transformations/camera_intrinsics.h"
 #include "system/hardware/hw.h"
 
 const int TRAJECTORY_SIZE = 33;
@@ -31,9 +32,7 @@ namespace tici_dm_crop {
 };
 
 const mat3 FCAM_INTRINSIC_MATRIX =
-    Hardware::EON() ? (mat3){{910., 0., 1164.0 / 2,
-                              0., 910., 874.0 / 2,
-                              0., 0., 1.}}
+    Hardware::EON() ? COMMA_TWO_ROAD_INTRINSICS
                     : (mat3){{2648.0, 0.0, 1928.0 / 2,
                               0.0, 2648.0, 1208.0 / 2,
                               0.0, 0.0, 1.0}};

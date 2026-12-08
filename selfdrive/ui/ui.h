@@ -187,6 +187,7 @@ public:
   QString language;
 
   QTransform car_space_transform;
+  mat3 road_intrinsics = FCAM_INTRINSIC_MATRIX;
 
 signals:
   void uiUpdate(const UIState &s);
