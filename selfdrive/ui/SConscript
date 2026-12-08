@@ -9,7 +9,8 @@ base_libs = [common, messaging, cereal, visionipc, transformations, 'zmq',
 if arch == 'larch64':
   base_libs.append('EGL')
 
-maps = arch in ['larch64', 'aarch64', 'x86_64']
+sf_native_ui = bool(os.environ.get("SF_NATIVE_UI"))
+maps = (arch in ['larch64', 'aarch64', 'x86_64']) and not sf_native_ui
 
 if arch == 'earch64':
   base_libs += ['log', 'utils', 'gui', 'ui', 'CB', 'gsl', 'adreno_utils', 'cutils', 'uuid']
@@ -35,6 +36,11 @@ else:
   widgets_src += ["qt/widgets/cameraview_qcom.cc"]
 
 qt_env['CPPDEFINES'] = []
+if sf_native_ui:
+  qt_env['CPPDEFINES'] += ["SF_BRIDGE_RASTER"]
+  qt_env['QT_MOCFROMHFLAGS'] = '-DSF_BRIDGE_RASTER'
+  widgets_src += ["qt/sf_bridge.cc"]
+  base_libs += ['rt']
 if maps:
   base_libs += ['qmapboxgl']
   widgets_src += ["qt/maps/map_helpers.cc", "qt/maps/map_settings.cc", "qt/maps/map.cc", "qt/maps/map_panel.cc",

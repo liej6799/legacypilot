@@ -8,9 +8,13 @@
 #include <string>
 #include <utility>
 
+#ifdef SF_BRIDGE_RASTER
+#include <QWidget>
+#else
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLWidget>
+#endif
 #include <QThread>
 
 #ifdef QCOM2
@@ -29,11 +33,19 @@
 const int FRAME_BUFFER_SIZE = 5;
 static_assert(FRAME_BUFFER_SIZE <= YUV_BUFFER_COUNT);
 
+#ifdef SF_BRIDGE_RASTER
+class CameraWidget : public QWidget {
+  Q_OBJECT
+
+public:
+  using QWidget::QWidget;
+#else
 class CameraWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   Q_OBJECT
 
 public:
   using QOpenGLWidget::QOpenGLWidget;
+#endif
   explicit CameraWidget(std::string stream_name, VisionStreamType stream_type, bool zoom, QWidget* parent = nullptr);
   ~CameraWidget();
   void setBackgroundColor(const QColor &color) { bg = color; }
@@ -49,9 +61,17 @@ signals:
   void vipcAvailableStreamsUpdated(std::set<VisionStreamType>);
 
 protected:
+#ifdef SF_BRIDGE_RASTER
+  virtual void paintGL();
+  virtual void initializeGL();
+  virtual void resizeGL(int w, int h) { updateFrameMat(); }
+  void paintEvent(QPaintEvent *event) override { paintGL(); }
+  void resizeEvent(QResizeEvent *event) override { QWidget::resizeEvent(event); resizeGL(width(), height()); }
+#else
   void paintGL() override;
   void initializeGL() override;
   void resizeGL(int w, int h) override { updateFrameMat(); }
+#endif
   void showEvent(QShowEvent *event) override;
   void mouseReleaseEvent(QMouseEvent *event) override { emit clicked(); }
   virtual void updateFrameMat();
@@ -63,10 +83,12 @@ protected:
   int glHeight();
 
   bool zoomed_view;
+#ifndef SF_BRIDGE_RASTER
   GLuint frame_vao, frame_vbo, frame_ibo;
   GLuint textures[2];
-  mat4 frame_mat;
   std::unique_ptr<QOpenGLShaderProgram> program;
+#endif
+  mat4 frame_mat;
   QColor bg = QColor("#000000");
 
 #ifdef QCOM2

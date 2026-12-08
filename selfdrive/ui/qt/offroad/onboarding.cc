@@ -4,8 +4,14 @@
 
 #include <QLabel>
 #include <QPainter>
+#ifdef SF_BRIDGE_RASTER
+#include <QScrollBar>
+#include <QScroller>
+#include <QTextBrowser>
+#else
 #include <QQmlContext>
 #include <QQuickWidget>
+#endif
 #include <QTransform>
 #include <QVBoxLayout>
 
@@ -100,13 +106,40 @@ void TermsPage::showEvent(QShowEvent *event) {
 
   main_layout->addSpacing(30);
 
+  QString text_view = util::read_file("../assets/offroad/tc.html").c_str();
+#ifdef SF_BRIDGE_RASTER
+  QTextBrowser *terms_view = new QTextBrowser(this);
+  terms_view->setReadOnly(true);
+  terms_view->setOpenLinks(false);
+  terms_view->setFrameShape(QFrame::NoFrame);
+  terms_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  terms_view->setHtml(text_view);
+  terms_view->setStyleSheet(R"(
+    QTextBrowser {
+      background-color: #1B1B1B;
+      color: #C9C9C9;
+      font-size: 46px;
+      font-weight: 300;
+      padding: 40px;
+      border: none;
+    }
+  )");
+  QScroller::grabGesture(terms_view->viewport(), QScroller::LeftMouseButtonGesture);
+  main_layout->addWidget(terms_view, 1);
+  main_layout->addSpacing(50);
+
+  QObject::connect(terms_view->verticalScrollBar(), &QScrollBar::valueChanged, this, [=](int val) {
+    if (val >= terms_view->verticalScrollBar()->maximum() - 40) {
+      enableAccept();
+    }
+  });
+#else
   QQuickWidget *text = new QQuickWidget(this);
   text->setResizeMode(QQuickWidget::SizeRootObjectToView);
   text->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   text->setAttribute(Qt::WA_AlwaysStackOnTop);
   text->setClearColor(QColor("#1B1B1B"));
 
-  QString text_view = util::read_file("../assets/offroad/tc.html").c_str();
   text->rootContext()->setContextProperty("text_view", text_view);
 
   text->setSource(QUrl::fromLocalFile("qt/offroad/text_view.qml"));
@@ -116,6 +149,7 @@ void TermsPage::showEvent(QShowEvent *event) {
 
   QObject *obj = (QObject*)text->rootObject();
   QObject::connect(obj, SIGNAL(scroll()), SLOT(enableAccept()));
+#endif
 
   QHBoxLayout* buttons = new QHBoxLayout;
   buttons->setMargin(0);

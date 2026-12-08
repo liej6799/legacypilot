@@ -4,6 +4,14 @@ void setMainWindow(QWidget *w) {
   const float scale = util::getenv("SCALE", 1.0f);
   const QSize sz = QGuiApplication::primaryScreen()->size();
 
+#ifdef SF_BRIDGE_RASTER
+  if (getenv("LEGACYPILOT_SF_SOCK")) {
+    w->setFixedSize(DEVICE_SCREEN_SIZE * scale);
+    w->show();
+    return;
+  }
+#endif
+
   if (Hardware::PC() && scale == 1.0 && !(sz - DEVICE_SCREEN_SIZE).isValid()) {
     w->setMinimumSize(QSize(640, 480)); // allow resize smaller than fullscreen
     w->setMaximumSize(DEVICE_SCREEN_SIZE);

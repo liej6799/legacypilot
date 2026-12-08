@@ -37,6 +37,10 @@ protected:
 
   QPixmap home_img, flag_img, settings_img;
   bool onroad, flag_pressed, settings_pressed;
+#ifdef SF_BRIDGE_RASTER
+  bool exit_pressed = false;
+  const QRect exit_btn = QRect(30, 796, 240, 56);
+#endif
   const QMap<cereal::DeviceState::NetworkType, QString> network_type = {
     {cereal::DeviceState::NetworkType::NONE, tr("--")},
     {cereal::DeviceState::NetworkType::WIFI, tr("Wi-Fi")},

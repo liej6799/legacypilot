@@ -245,6 +245,14 @@ static void update_state(UIState *s) {
   }
   #endif
   scene.started = sm["deviceState"].getDeviceState().getStarted() && scene.ignition;
+#ifdef SF_BRIDGE_RASTER
+  if (!scene.started) {
+    // Enter onroad whenever camerad is actively streaming roadCameraState (works with or without thermald/Panda)
+    if (sm.rcv_frame("roadCameraState") > 0 && (sm.frame - sm.rcv_frame("roadCameraState")) < 2 * UI_FREQ) {
+      scene.started = true;
+    }
+  }
+#endif
 }
 
 void ui_update_params(UIState *s) {
@@ -398,7 +406,12 @@ void Device::updateWakefulness(const UIState &s) {
     emit interactiveTimeout();
   }
 
+#ifdef SF_BRIDGE_RASTER
+  // Android PowerManager controls screen sleep; keep Qt awake so first tap is never swallowed
+  setAwake(true);
+#else
   setAwake(s.scene.ignition || interactive_timeout > 0);
+#endif
 }
 
 UIState *uiState() {

@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -63,7 +64,35 @@
 #endif
 
 static volatile sig_atomic_t g_running = 1;
+static volatile sig_atomic_t g_sig_vis = 0;  // +1 = show (SIGUSR1), -1 = hide (SIGUSR2)
 static void on_sig(int) { g_running = 0; }
+static void on_sig_show(int) { g_sig_vis = 1; }
+static void on_sig_hide(int) { g_sig_vis = -1; }
+
+static void write_state_file(bool visible, bool ready) {
+  FILE* f = fopen("/data/local/tmp/sf_presenter.state.tmp", "w");
+  if (!f) return;
+  fprintf(f, "visible=%d\nready=%d\npid=%d\n", visible ? 1 : 0, ready ? 1 : 0, (int)getpid());
+  fclose(f);
+  rename("/data/local/tmp/sf_presenter.state.tmp", "/data/local/tmp/sf_presenter.state");
+}
+
+static void set_kernel_wakelock(bool acquire) {
+  const char* path = acquire ? "/sys/power/wake_lock" : "/sys/power/wake_unlock";
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd >= 0) {
+    (void)write(fd, "legacypilot_ui", 14);
+    close(fd);
+  }
+}
+
+static void expand_android_notifications() {
+  pid_t pid = fork();
+  if (pid == 0) {
+    execl("/system/bin/cmd", "cmd", "statusbar", "expand-notifications", nullptr);
+    _exit(127);
+  }
+}
 
 // Compact 5x7 ASCII bitmap font (32..126) for crisp zero-dependency GPU HUD text
 static const uint8_t kFont5x7[95][5] = {
@@ -413,7 +442,10 @@ static void append_text_quads(const SfTextCmd& tc, std::vector<SfVertex>& verts)
 int main(int argc, char** argv) {
   signal(SIGINT, on_sig);
   signal(SIGTERM, on_sig);
+  signal(SIGUSR1, on_sig_show);
+  signal(SIGUSR2, on_sig_hide);
   signal(SIGPIPE, SIG_IGN);
+  signal(SIGCHLD, SIG_IGN);
 
   const char* sock_path = (argc > 1) ? argv[1] : "/data/local/tmp/legacypilot_display.sock";
   const uint32_t phys_w = 1080;
@@ -543,9 +575,19 @@ int main(int argc, char** argv) {
       "out vec4 fragColor;\n"
       "void main() { fragColor = vCol; }\n";
 
+  // Landscape RGBA Qt5 overlay shader (maps 2160x1080 RGBA SHM -> rotated portrait physical panel)
+  const char* ovl_fs =
+      "#version 300 es\n"
+      "precision mediump float;\n"
+      "in vec2 vUv;\n"
+      "uniform sampler2D uTex;\n"
+      "out vec4 fragColor;\n"
+      "void main() { fragColor = texture(uTex, vUv); }\n";
+
   GLuint prog_oes = link_program(cam_vs, cam_oes_fs);
   GLuint prog_r8_oes = link_program(cam_vs, cam_r8_oes_fs);
   GLuint prog_i420 = link_program(cam_vs, cam_i420_fs);
+  GLuint prog_ovl = link_program(cam_vs, ovl_fs);
   GLuint prog_hud = link_program(hud_vs, hud_fs);
 
   // Fullscreen landscape camera quad (aspect-fill / fit)
@@ -555,11 +597,32 @@ int main(int argc, char** argv) {
       0.0f, 1.0f, 0.0f, 1.0f,
       1.0f, 1.0f, 1.0f, 1.0f,
   };
-  GLuint cam_vbo = 0, hud_vbo = 0;
+  GLuint cam_vbo = 0, dyn_cam_vbo = 0, hud_vbo = 0;
   glGenBuffers(1, &cam_vbo);
   glBindBuffer(GL_ARRAY_BUFFER, cam_vbo);
   glBufferData(GL_ARRAY_BUFFER, sizeof(cam_quad), cam_quad, GL_STATIC_DRAW);
+  glGenBuffers(1, &dyn_cam_vbo);
   glGenBuffers(1, &hud_vbo);
+
+  // Qt5 RGBA8888 shared-memory overlay state
+  int ovl_fd = -1;
+  uint8_t* ovl_mapped = nullptr;
+  uint32_t ovl_w = 0, ovl_h = 0, ovl_len = 0;
+  GLuint ovl_tex = 0;
+  bool ovl_tex_alloc = false;
+  glGenTextures(1, &ovl_tex);
+  glBindTexture(GL_TEXTURE_2D, ovl_tex);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+  auto clear_overlay = [&]() {
+    if (ovl_mapped && ovl_mapped != MAP_FAILED) munmap(ovl_mapped, ovl_len);
+    if (ovl_fd >= 0) close(ovl_fd);
+    ovl_fd = -1; ovl_mapped = nullptr; ovl_w = 0; ovl_h = 0; ovl_len = 0;
+    ovl_tex_alloc = false;
+  };
 
   // Fallback I420 textures
   GLuint tex_y = 0, tex_u = 0, tex_v = 0;
@@ -591,6 +654,8 @@ int main(int argc, char** argv) {
   };
 
   // Create Unix listening socket
+  set_kernel_wakelock(false);
+  unlink("/data/local/tmp/sf_presenter.state");
   unlink(sock_path);
   int listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   struct sockaddr_un addr = {};
@@ -607,9 +672,41 @@ int main(int argc, char** argv) {
   int key_fd = open("/dev/input/event1", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   bool touch_grabbed = false;
 
+  int32_t abs_min_x = 0, abs_max_x = (int32_t)phys_w - 1;
+  int32_t abs_min_y = 0, abs_max_y = (int32_t)phys_h - 1;
+  if (touch_fd >= 0) {
+    struct input_absinfo ai = {};
+    if (ioctl(touch_fd, EVIOCGABS(ABS_MT_POSITION_X), &ai) == 0 && ai.maximum > ai.minimum) {
+      abs_min_x = ai.minimum;
+      abs_max_x = ai.maximum;
+    }
+    if (ioctl(touch_fd, EVIOCGABS(ABS_MT_POSITION_Y), &ai) == 0 && ai.maximum > ai.minimum) {
+      abs_min_y = ai.minimum;
+      abs_max_y = ai.maximum;
+    }
+    printf("sf_presenter: touch axis X=[%d..%d] Y=[%d..%d]\n", abs_min_x, abs_max_x, abs_min_y, abs_max_y);
+    fflush(stdout);
+  }
+
+  auto map_touch_to_landscape = [&](int32_t raw_x, int32_t raw_y, float& lx, float& ly) {
+    float px = (float)(raw_x - abs_min_x) * (float)phys_w / (float)(abs_max_x - abs_min_x + 1);
+    float py = (float)(raw_y - abs_min_y) * (float)phys_h / (float)(abs_max_y - abs_min_y + 1);
+    px = std::clamp(px, 0.0f, (float)phys_w - 1.0f);
+    py = std::clamp(py, 0.0f, (float)phys_h - 1.0f);
+    lx = py;
+    ly = (float)phys_w - px;
+  };
+
+  bool first_frame_drawn = false;
+  write_state_file(false, false);
+
   auto set_ui_visible = [&](bool vis, int client_fd) {
-    if (sf.visible == vis) return;
+    if (sf.visible == vis) {
+      write_state_file(sf.visible, first_frame_drawn);
+      return;
+    }
     sf.set_visible(vis);
+    set_kernel_wakelock(vis);
     if (touch_fd >= 0) {
       if (vis && !touch_grabbed) {
         if (ioctl(touch_fd, EVIOCGRAB, 1) == 0) touch_grabbed = true;
@@ -618,6 +715,7 @@ int main(int argc, char** argv) {
         touch_grabbed = false;
       }
     }
+    write_state_file(sf.visible, first_frame_drawn);
     uint32_t v = vis ? 1U : 0U;
     send_evt(client_fd, SF_EVT_VISIBILITY, &v, sizeof(v));
     printf("sf_presenter: visible=%d touch_grabbed=%d\n", vis ? 1 : 0, touch_grabbed ? 1 : 0);
@@ -627,15 +725,27 @@ int main(int argc, char** argv) {
   int client_fd = -1;
   std::vector<uint8_t> payload;
   std::vector<SfVertex> text_verts;
-  int abs_x = 0, abs_y = 0;
+  int32_t abs_x = 0, abs_y = 0;
+  int32_t cur_slot = 0;
   bool touching = false;
+  bool down_pending = false;
+  bool up_pending = false;
   bool touch_dirty = false;
+  bool top_edge_pending = false;
+  bool top_edge_consumed = false;
+  float top_down_lx = 0.0f, top_down_ly = 0.0f;
 
   glViewport(0, 0, phys_w, phys_h);
   glEnable(GL_BLEND);
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
   while (g_running) {
+    if (g_sig_vis != 0) {
+      int req = g_sig_vis;
+      g_sig_vis = 0;
+      set_ui_visible(req > 0, client_fd);
+    }
+
     struct pollfd pfds[4];
     int nfds = 0;
     int idx_listen = nfds++; pfds[idx_listen] = {listen_fd, POLLIN, 0};
@@ -652,7 +762,7 @@ int main(int argc, char** argv) {
       idx_key = nfds++; pfds[idx_key] = {key_fd, POLLIN, 0};
     }
 
-    int pr = poll(pfds, nfds, 500);
+    int pr = poll(pfds, nfds, 250);
     if (pr <= 0) continue;
 
     // Accept new container UI client (replaces previous client cleanly)
@@ -661,6 +771,7 @@ int main(int argc, char** argv) {
       if (nfd >= 0) {
         if (client_fd >= 0) close(client_fd);
         for (int i = 0; i < SF_MAX_SLOTS; i++) clear_slot(i);
+        clear_overlay();
         client_fd = nfd;
         SfScreenInfo info = {(uint32_t)land_w, (uint32_t)land_h, sf.visible ? 1U : 0U};
         send_evt(client_fd, SF_EVT_SCREEN_INFO, &info, sizeof(info));
@@ -679,40 +790,106 @@ int main(int argc, char** argv) {
       }
     }
 
-    // Exclusive touchscreen input while visible
+    // Exclusive touchscreen input while visible (Type-B multi-touch, emitted on SYN_REPORT)
     if (idx_touch >= 0 && (pfds[idx_touch].revents & POLLIN)) {
       struct input_event ev;
       while (read(touch_fd, &ev, sizeof(ev)) == sizeof(ev)) {
         if (ev.type == EV_ABS) {
-          if (ev.code == ABS_MT_POSITION_X) { abs_x = ev.value; touch_dirty = true; }
-          else if (ev.code == ABS_MT_POSITION_Y) { abs_y = ev.value; touch_dirty = true; }
-          else if (ev.code == ABS_MT_TRACKING_ID) {
-            if (ev.value >= 0) {
-              touching = true;
+          if (ev.code == ABS_MT_SLOT) {
+            cur_slot = ev.value;
+          } else if (cur_slot == 0) {
+            if (ev.code == ABS_MT_POSITION_X || ev.code == ABS_X) {
+              abs_x = ev.value;
               touch_dirty = true;
-            } else if (touching) {
-              touching = false;
-              SfTouchEvent te = {SF_TOUCH_UP, (float)abs_y, (float)(phys_w - abs_x)};
-              send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
-              touch_dirty = false;
+            } else if (ev.code == ABS_MT_POSITION_Y || ev.code == ABS_Y) {
+              abs_y = ev.value;
+              touch_dirty = true;
+            } else if (ev.code == ABS_MT_TRACKING_ID) {
+              if (ev.value >= 0) {
+                if (!touching) down_pending = true;
+                touching = true;
+                touch_dirty = true;
+              } else if (touching) {
+                touching = false;
+                up_pending = true;
+              }
             }
           }
         } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
-          if (ev.value == 1) {
+          if (ev.value == 1 && !touching) {
             touching = true;
-            SfTouchEvent te = {SF_TOUCH_DOWN, (float)abs_y, (float)(phys_w - abs_x)};
-            send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
-            touch_dirty = false;
-          } else if (ev.value == 0 && touching) {
-            touching = false;
-            SfTouchEvent te = {SF_TOUCH_UP, (float)abs_y, (float)(phys_w - abs_x)};
-            send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
+            down_pending = true;
+            touch_dirty = true;
+          } else if (ev.value == 0) {
+            cur_slot = 0;
+            if (touching) {
+              touching = false;
+              up_pending = true;
+            }
+          }
+        } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+          float lx = 0.0f, ly = 0.0f;
+          map_touch_to_landscape(abs_x, abs_y, lx, ly);
+          if (down_pending) {
+            top_edge_consumed = false;
+            if (ly < 80.0f) {
+              // Possible swipe-down from top edge for Android notification shade; buffer DOWN briefly
+              top_edge_pending = true;
+              top_down_lx = lx;
+              top_down_ly = ly;
+            } else {
+              top_edge_pending = false;
+              SfTouchEvent te = {SF_TOUCH_DOWN, lx, ly};
+              send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
+              printf("sf_presenter: touch DOWN raw=(%d,%d) -> land=(%.0f,%.0f)\n", abs_x, abs_y, lx, ly);
+              fflush(stdout);
+            }
+            down_pending = false;
             touch_dirty = false;
           }
-        } else if (ev.type == EV_SYN && ev.code == SYN_REPORT && touch_dirty && touching) {
-          SfTouchEvent te = {SF_TOUCH_MOVE, (float)abs_y, (float)(phys_w - abs_x)};
-          send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
-          touch_dirty = false;
+          if (up_pending) {
+            if (top_edge_pending) {
+              // Just a tap near the top edge (e.g. Settings gear), not a swipe down -> forward normally
+              SfTouchEvent te_down = {SF_TOUCH_DOWN, top_down_lx, top_down_ly};
+              send_evt(client_fd, SF_EVT_TOUCH, &te_down, sizeof(te_down));
+              top_edge_pending = false;
+            }
+            if (!top_edge_consumed) {
+              SfTouchEvent te = {SF_TOUCH_UP, lx, ly};
+              send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
+              printf("sf_presenter: touch UP raw=(%d,%d) -> land=(%.0f,%.0f)\n", abs_x, abs_y, lx, ly);
+              fflush(stdout);
+            }
+            top_edge_consumed = false;
+            up_pending = false;
+            touch_dirty = false;
+          } else if (touching && touch_dirty) {
+            if (top_edge_pending) {
+              float dx = lx - top_down_lx;
+              float dy = ly - top_down_ly;
+              if (dy > 42.0f && fabsf(dy) > fabsf(dx)) {
+                printf("sf_presenter: top-edge swipe -> expanding Android notifications\n");
+                fflush(stdout);
+                top_edge_pending = false;
+                top_edge_consumed = true;
+                touching = false;
+                set_ui_visible(false, client_fd);
+                expand_android_notifications();
+                touch_dirty = false;
+                break;
+              } else if (fabsf(dx) > 35.0f || dy < -25.0f) {
+                SfTouchEvent te_down = {SF_TOUCH_DOWN, top_down_lx, top_down_ly};
+                send_evt(client_fd, SF_EVT_TOUCH, &te_down, sizeof(te_down));
+                top_edge_pending = false;
+                SfTouchEvent te_mv = {SF_TOUCH_MOVE, lx, ly};
+                send_evt(client_fd, SF_EVT_TOUCH, &te_mv, sizeof(te_mv));
+              }
+            } else if (!top_edge_consumed) {
+              SfTouchEvent te = {SF_TOUCH_MOVE, lx, ly};
+              send_evt(client_fd, SF_EVT_TOUCH, &te, sizeof(te));
+            }
+            touch_dirty = false;
+          }
         }
       }
     }
@@ -727,14 +904,21 @@ int main(int argc, char** argv) {
         close(client_fd);
         client_fd = -1;
         for (int i = 0; i < SF_MAX_SLOTS; i++) clear_slot(i);
+        clear_overlay();
         set_ui_visible(false, -1);
         continue;
       }
 
       if (hdr.type == SF_CMD_EXIT) {
         if (recvd_fd >= 0) close(recvd_fd);
-        printf("sf_presenter: SF_CMD_EXIT received -> closing cleanly\n");
+        printf("sf_presenter: SF_CMD_EXIT received -> closing UI & requesting container stop\n");
         fflush(stdout);
+        // Signal host daemon/monitor to cleanly stop legacypilot + infinix-lxc-legacypilot container
+        int ef = open("/data/local/tmp/lp_ui_exit_req", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0666);
+        if (ef >= 0) {
+          (void)write(ef, "exit\n", 5);
+          close(ef);
+        }
         set_ui_visible(false, -1);
         g_running = 0;
         break;
@@ -818,6 +1002,124 @@ int main(int argc, char** argv) {
           }
         } else {
           close(recvd_fd);
+        }
+      } else if (hdr.type == SF_CMD_REGISTER_OVERLAY && payload.size() >= sizeof(SfRegisterOverlay) && recvd_fd >= 0) {
+        SfRegisterOverlay ro = {};
+        memcpy(&ro, payload.data(), sizeof(ro));
+        clear_overlay();
+        if (ro.width > 0 && ro.height > 0 && ro.total_len >= ro.width * ro.height * 4) {
+          ovl_mapped = (uint8_t*)mmap(nullptr, ro.total_len, PROT_READ, MAP_SHARED, recvd_fd, 0);
+          if (ovl_mapped && ovl_mapped != MAP_FAILED) {
+            ovl_fd = recvd_fd;
+            ovl_w = ro.width;
+            ovl_h = ro.height;
+            ovl_len = ro.total_len;
+            ovl_tex_alloc = false;
+            printf("sf_presenter: registered Qt RGBA overlay %ux%u (%u bytes)\n", ovl_w, ovl_h, ovl_len);
+            fflush(stdout);
+          } else {
+            close(recvd_fd);
+          }
+        } else {
+          close(recvd_fd);
+        }
+      } else if (hdr.type == SF_CMD_PRESENT_OVERLAY && payload.size() >= sizeof(SfPresentOverlay)) {
+        if (recvd_fd >= 0) close(recvd_fd);
+        if (!sf.visible) continue;
+        SfPresentOverlay po = {};
+        memcpy(&po, payload.data(), sizeof(po));
+
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        // 1) Draw live 20 Hz camera on Mali-G610 GPU inside Qt CameraWidget's exact rect
+        if (po.cam_slot >= 0 && po.cam_slot < SF_MAX_SLOTS && slots[po.cam_slot].valid && ovl_w > 0 && ovl_h > 0) {
+          const CamSlot& cs = slots[po.cam_slot];
+          float x0 = po.cam_x / (float)ovl_w;
+          float y0 = po.cam_y / (float)ovl_h;
+          float x1 = (po.cam_x + po.cam_w) / (float)ovl_w;
+          float y1 = (po.cam_y + po.cam_h) / (float)ovl_h;
+          float sx = (po.uv_scale_x > 0.01f) ? po.uv_scale_x : 1.0f;
+          float sy = (po.uv_scale_y > 0.01f) ? po.uv_scale_y : 1.0f;
+          float u0 = 0.5f - 0.5f / sx + po.uv_offset_x;
+          float u1 = 0.5f + 0.5f / sx + po.uv_offset_x;
+          float v0 = 0.5f - 0.5f / sy + po.uv_offset_y;
+          float v1 = 0.5f + 0.5f / sy + po.uv_offset_y;
+          const float q[] = {
+              x0, y0, u0, v0,
+              x1, y0, u1, v0,
+              x0, y1, u0, v1,
+              x1, y1, u1, v1,
+          };
+          glDisable(GL_BLEND);
+          glBindBuffer(GL_ARRAY_BUFFER, dyn_cam_vbo);
+          glBufferData(GL_ARRAY_BUFFER, sizeof(q), q, GL_STREAM_DRAW);
+          glEnableVertexAttribArray(0);
+          glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+          glEnableVertexAttribArray(1);
+          glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+
+          if (cs.mapped && cs.mapped != MAP_FAILED) {
+            glUseProgram(prog_i420);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            bool realloc = (fb_w != cs.width || fb_h != cs.height);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex_y);
+            if (realloc) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, cs.width, cs.height, 0, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.y_offset);
+            else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cs.width, cs.height, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.y_offset);
+
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, tex_u);
+            if (realloc) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, cs.width / 2, cs.height / 2, 0, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.u_offset);
+            else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cs.width / 2, cs.height / 2, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.u_offset);
+
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, tex_v);
+            if (realloc) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, cs.width / 2, cs.height / 2, 0, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.v_offset);
+            else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cs.width / 2, cs.height / 2, GL_RED, GL_UNSIGNED_BYTE, cs.mapped + cs.v_offset);
+
+            fb_w = cs.width; fb_h = cs.height;
+            glUniform1i(glGetUniformLocation(prog_i420, "uTexY"), 0);
+            glUniform1i(glGetUniformLocation(prog_i420, "uTexU"), 1);
+            glUniform1i(glGetUniformLocation(prog_i420, "uTexV"), 2);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+          }
+          glEnable(GL_BLEND);
+        }
+
+        // 2) Composite real Qt5 RGBA8888_Premultiplied MainWindow overlay on top
+        if (ovl_mapped && ovl_w > 0 && ovl_h > 0) {
+          glEnable(GL_BLEND);
+          glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+          glUseProgram(prog_ovl);
+          glActiveTexture(GL_TEXTURE0);
+          glBindTexture(GL_TEXTURE_2D, ovl_tex);
+          if (!ovl_tex_alloc || po.overlay_dirty) {
+            uint32_t frame_bytes = ovl_w * ovl_h * 4;
+            uint32_t buf_idx = (po.overlay_dirty == 2 && ovl_len >= frame_bytes * 2) ? 1U : 0U;
+            const uint8_t* src_ptr = ovl_mapped + (size_t)buf_idx * frame_bytes;
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            if (!ovl_tex_alloc) {
+              glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ovl_w, ovl_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, src_ptr);
+              ovl_tex_alloc = true;
+            } else {
+              glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ovl_w, ovl_h, GL_RGBA, GL_UNSIGNED_BYTE, src_ptr);
+            }
+          }
+          glUniform1i(glGetUniformLocation(prog_ovl, "uTex"), 0);
+          glBindBuffer(GL_ARRAY_BUFFER, cam_vbo);
+          glEnableVertexAttribArray(0);
+          glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+          glEnableVertexAttribArray(1);
+          glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+          glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+          glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        }
+
+        eglSwapBuffers(dpy, egl_surf);
+        if (!first_frame_drawn) {
+          first_frame_drawn = true;
+          write_state_file(sf.visible, true);
         }
       } else if (hdr.type == SF_CMD_PRESENT && payload.size() >= sizeof(SfPresentHeader)) {
         if (recvd_fd >= 0) close(recvd_fd);
@@ -942,11 +1244,14 @@ int main(int argc, char** argv) {
   }
 
   for (int i = 0; i < SF_MAX_SLOTS; i++) clear_slot(i);
+  clear_overlay();
   if (touch_grabbed && touch_fd >= 0) ioctl(touch_fd, EVIOCGRAB, 0);
   if (touch_fd >= 0) close(touch_fd);
   if (key_fd >= 0) close(key_fd);
   if (client_fd >= 0) close(client_fd);
   close(listen_fd);
+  set_kernel_wakelock(false);
+  unlink("/data/local/tmp/sf_presenter.state");
   unlink(sock_path);
 
   eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

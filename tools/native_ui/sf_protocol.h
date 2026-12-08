@@ -12,11 +12,13 @@ static constexpr int SF_MAX_VERTS = 4096;
 static constexpr int SF_MAX_TEXTS = 64;
 
 enum SfCmdType : uint32_t {
-  SF_CMD_REGISTER_DMABUF = 1,  // carries 1 FD via SCM_RIGHTS
-  SF_CMD_PRESENT         = 2,  // present camera slot + vector/text HUD
-  SF_CMD_SET_VISIBLE     = 3,  // payload: uint32_t visible (0 or 1)
-  SF_CMD_PING            = 4,
-  SF_CMD_EXIT            = 5,  // cleanly hide, release touch, and terminate sf_presenter
+  SF_CMD_REGISTER_DMABUF  = 1,  // carries 1 FD via SCM_RIGHTS
+  SF_CMD_PRESENT          = 2,  // present camera slot + vector/text HUD
+  SF_CMD_SET_VISIBLE      = 3,  // payload: uint32_t visible (0 or 1)
+  SF_CMD_PING             = 4,
+  SF_CMD_EXIT             = 5,  // cleanly hide, release touch, and terminate sf_presenter
+  SF_CMD_REGISTER_OVERLAY = 6,  // carries 1 RGBA8888 SHM FD via SCM_RIGHTS
+  SF_CMD_PRESENT_OVERLAY  = 7,  // present Mali camera slot + RGBA8888 Qt5 overlay SHM
 };
 
 enum SfEvtType : uint32_t {
@@ -86,6 +88,26 @@ struct SfPresentHeader {
 //   SfVertex[num_verts]
 //   SfPrim[num_prims]
 //   SfTextCmd[num_texts]
+
+struct SfRegisterOverlay {
+  uint32_t width;
+  uint32_t height;
+  uint32_t stride;     // bytes per row (width * 4)
+  uint32_t total_len;
+};
+
+struct SfPresentOverlay {
+  int32_t cam_slot;     // -1 = no camera behind overlay (e.g. offroad / settings)
+  float cam_x;          // camera widget rect in overlay coords [0..overlay_w]
+  float cam_y;
+  float cam_w;
+  float cam_h;
+  float uv_scale_x;     // optional zoom/crop in camera space (default 1.0)
+  float uv_scale_y;
+  float uv_offset_x;    // default 0.0
+  float uv_offset_y;
+  uint32_t overlay_dirty;  // 1 = re-upload RGBA SHM texture, 0 = reuse cached texture
+};
 
 struct SfTouchEvent {
   uint32_t action;

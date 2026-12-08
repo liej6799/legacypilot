@@ -3,6 +3,9 @@
 #include <QMouseEvent>
 
 #include "selfdrive/ui/qt/util.h"
+#ifdef SF_BRIDGE_RASTER
+#include "selfdrive/ui/qt/sf_bridge.h"
+#endif
 
 void Sidebar::drawMetric(QPainter &p, const QPair<QString, QString> &label, QColor c, int y) {
   const QRect rect = {30, y, 240, 126};
@@ -41,6 +44,13 @@ Sidebar::Sidebar(QWidget *parent) : QFrame(parent), onroad(false), flag_pressed(
 }
 
 void Sidebar::mousePressEvent(QMouseEvent *event) {
+#ifdef SF_BRIDGE_RASTER
+  if (SfBridge::instance().active() && exit_btn.contains(event->pos())) {
+    exit_pressed = true;
+    update();
+    return;
+  }
+#endif
   if (onroad && home_btn.contains(event->pos())) {
     flag_pressed = true;
     update();
@@ -51,6 +61,16 @@ void Sidebar::mousePressEvent(QMouseEvent *event) {
 }
 
 void Sidebar::mouseReleaseEvent(QMouseEvent *event) {
+#ifdef SF_BRIDGE_RASTER
+  if (exit_pressed) {
+    exit_pressed = false;
+    update();
+    if (SfBridge::instance().active() && exit_btn.contains(event->pos())) {
+      SfBridge::instance().requestExit();
+      return;
+    }
+  }
+#endif
   if (flag_pressed || settings_pressed) {
     flag_pressed = settings_pressed = false;
     update();
@@ -140,4 +160,17 @@ void Sidebar::paintEvent(QPaintEvent *event) {
   drawMetric(p, temp_status.first, temp_status.second, 338);
   drawMetric(p, panda_status.first, panda_status.second, 496);
   drawMetric(p, connect_status.first, connect_status.second, 654);
+
+#ifdef SF_BRIDGE_RASTER
+  if (SfBridge::instance().active()) {
+    p.setOpacity(exit_pressed ? 0.65 : 1.0);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(201, 34, 49));
+    p.drawRoundedRect(exit_btn, 16, 16);
+    p.setPen(QColor(0xff, 0xff, 0xff));
+    p.setFont(InterFont(30, QFont::Bold));
+    p.drawText(exit_btn, Qt::AlignCenter, tr("EXIT UI"));
+    p.setOpacity(1.0);
+  }
+#endif
 }

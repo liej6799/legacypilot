@@ -127,7 +127,17 @@ void OnroadWindow::offroadTransition(bool offroad) {
 
 void OnroadWindow::paintEvent(QPaintEvent *event) {
   QPainter p(this);
-  p.fillRect(rect(), QColor(bg.red(), bg.green(), bg.blue(), 255));
+  QColor c(bg.red(), bg.green(), bg.blue(), 255);
+#ifdef SF_BRIDGE_RASTER
+  // Only paint the 4 border strips so the interior remains transparent for Mali-G610 camera compositing
+  const int b = UI_BORDER_SIZE;
+  p.fillRect(0, 0, width(), b, c);
+  p.fillRect(0, height() - b, width(), b, c);
+  p.fillRect(0, b, b, height() - 2 * b, c);
+  p.fillRect(width() - b, b, b, height() - 2 * b, c);
+#else
+  p.fillRect(rect(), c);
+#endif
 }
 
 // ***** onroad widgets *****
@@ -456,10 +466,12 @@ void AnnotatedCameraWidget::drawText(QPainter &p, int x, int y, const QString &t
 
 void AnnotatedCameraWidget::initializeGL() {
   CameraWidget::initializeGL();
+#ifndef SF_BRIDGE_RASTER
   qInfo() << "OpenGL version:" << QString((const char*)glGetString(GL_VERSION));
   qInfo() << "OpenGL vendor:" << QString((const char*)glGetString(GL_VENDOR));
   qInfo() << "OpenGL renderer:" << QString((const char*)glGetString(GL_RENDERER));
   qInfo() << "OpenGL language version:" << QString((const char*)glGetString(GL_SHADING_LANGUAGE_VERSION));
+#endif
 
   prev_draw_t = millis_since_boot();
   setBackgroundColor(bg_colors[STATUS_DISENGAGED]);
@@ -786,6 +798,9 @@ void AnnotatedCameraWidget::paintGL() {
 
 void AnnotatedCameraWidget::showEvent(QShowEvent *event) {
   CameraWidget::showEvent(event);
+#ifdef SF_BRIDGE_RASTER
+  initializeGL();
+#endif
 
   ui_update_params(uiState());
   prev_draw_t = millis_since_boot();

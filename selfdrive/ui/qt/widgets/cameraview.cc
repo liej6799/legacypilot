@@ -1,9 +1,16 @@
 #include "selfdrive/ui/qt/widgets/cameraview.h"
 
+#ifdef SF_BRIDGE_RASTER
+#include <QPainter>
+#include "selfdrive/ui/qt/sf_bridge.h"
+#else
 #ifdef __APPLE__
 #include <OpenGL/gl3.h>
 #else
 #include <GLES3/gl3.h>
+#endif
+#include <QOpenGLBuffer>
+#include <QOffscreenSurface>
 #endif
 
 #include <cmath>
@@ -11,11 +18,9 @@
 #include <string>
 #include <utility>
 
-#include <QOpenGLBuffer>
-#include <QOffscreenSurface>
-
 namespace {
 
+#ifndef SF_BRIDGE_RASTER
 const char frame_vertex_shader[] =
 #ifdef __APPLE__
   "#version 330 core\n"
@@ -63,6 +68,7 @@ const char frame_fragment_shader[] =
   "  colorOut = vec4(r, g, b, 1.0);\n"
   "}\n";
 #endif
+#endif
 
 mat4 get_driver_view_transform(int screen_width, int screen_height, int stream_width, int stream_height) {
   const float driver_view_ratio = 2.0;
@@ -97,7 +103,11 @@ mat4 get_fit_view_transform(float widget_aspect_ratio, float frame_aspect_ratio)
 } // namespace
 
 CameraWidget::CameraWidget(std::string stream_name, VisionStreamType type, bool zoom, QWidget* parent) :
+#ifdef SF_BRIDGE_RASTER
+                          QWidget(parent), zoomed_view(zoom), stream_name(stream_name), requested_stream_type(type) {
+#else
                           stream_name(stream_name), requested_stream_type(type), zoomed_view(zoom), QOpenGLWidget(parent) {
+#endif
   setAttribute(Qt::WA_OpaquePaintEvent);
   qRegisterMetaType<std::set<VisionStreamType>>("availableStreams");
   QObject::connect(this, &CameraWidget::vipcThreadConnected, this, &CameraWidget::vipcConnected, Qt::BlockingQueuedConnection);
@@ -106,6 +116,9 @@ CameraWidget::CameraWidget(std::string stream_name, VisionStreamType type, bool 
 }
 
 CameraWidget::~CameraWidget() {
+#ifdef SF_BRIDGE_RASTER
+  stopVipcThread();
+#else
   makeCurrent();
   stopVipcThread();
   if (isValid()) {
@@ -115,6 +128,7 @@ CameraWidget::~CameraWidget() {
     glDeleteBuffers(2, textures);
   }
   doneCurrent();
+#endif
 }
 
 // Qt uses device-independent pixels, depending on platform this may be
@@ -128,6 +142,9 @@ int CameraWidget::glHeight() {
 }
 
 void CameraWidget::initializeGL() {
+#ifdef SF_BRIDGE_RASTER
+  return;
+#else
   initializeOpenGLFunctions();
 
   program = std::make_unique<QOpenGLShaderProgram>(context());
@@ -174,6 +191,7 @@ void CameraWidget::initializeGL() {
   glGenTextures(2, textures);
   glUniform1i(program->uniformLocation("uTextureY"), 0);
   glUniform1i(program->uniformLocation("uTextureUV"), 1);
+#endif
 #endif
 }
 
@@ -254,6 +272,31 @@ void CameraWidget::updateCalibration(const mat3 &calib) {
 }
 
 void CameraWidget::paintGL() {
+#ifdef SF_BRIDGE_RASTER
+  QPainter p(this);
+  std::lock_guard lk(frame_lock);
+  if (frames.empty()) {
+    p.fillRect(rect(), bg);
+    return;
+  }
+
+  int frame_idx = frames.size() - 1;
+  prev_frame_id = frames[frame_idx].first;
+  VisionBuf *frame = frames[frame_idx].second;
+  assert(frame != nullptr);
+
+  updateFrameMat();
+
+  if (SfBridge::instance().active()) {
+    // SfBridge pre-clears the overlay buffer to transparent and OnroadWindow only paints borders,
+    // so Mali-G610 hardware camera shows directly underneath Qt overlays with zero extra fill passes.
+    QPoint top_left = window() ? mapTo(window(), QPoint(0, 0)) : pos();
+    SfBridge::instance().setCameraFrame((int)frame->idx, top_left, size(), frame_mat);
+  } else {
+    p.fillRect(rect(), bg);
+  }
+  return;
+#else
   glClearColor(bg.redF(), bg.greenF(), bg.blueF(), bg.alphaF());
   glClear(GL_STENCIL_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 
@@ -313,9 +356,17 @@ void CameraWidget::paintGL() {
   glActiveTexture(GL_TEXTURE0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
 }
 
 void CameraWidget::vipcConnected(VisionIpcClient *vipc_client) {
+#ifdef SF_BRIDGE_RASTER
+  stream_width = vipc_client->buffers[0].width;
+  stream_height = vipc_client->buffers[0].height;
+  stream_stride = vipc_client->buffers[0].stride;
+  SfBridge::instance().registerVisionBuffers(vipc_client);
+  return;
+#else
   makeCurrent();
   stream_width = vipc_client->buffers[0].width;
   stream_height = vipc_client->buffers[0].height;
@@ -363,10 +414,13 @@ void CameraWidget::vipcConnected(VisionIpcClient *vipc_client) {
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, stream_width/2, stream_height/2, 0, GL_RG, GL_UNSIGNED_BYTE, nullptr);
   assert(glGetError() == GL_NO_ERROR);
 #endif
+#endif
 }
 
 void CameraWidget::vipcFrameReceived() {
+#ifndef SF_BRIDGE_RASTER
   update();
+#endif
 }
 
 void CameraWidget::vipcThread() {

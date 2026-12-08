@@ -57,8 +57,28 @@ sync_container_devs() {
 }
 
 SF_PRESENTER=/data/local/Droidspaces/bin/sf_presenter
+LP_HOSTD=/data/local/Droidspaces/bin/lp_hostd
+LP_HOSTD_PID_FILE=/data/local/tmp/lp_hostd.pid
+LP_HOSTD_LOG=/data/local/tmp/lp_hostd.log
+UI_EXIT_REQ=/data/local/tmp/lp_ui_exit_req
 SF_LOG=/data/local/tmp/sf_presenter.log
 UI_LOG=/data/local/tmp/container_ui.log
+
+start_native_ui() {
+    cpid="$1"
+    [ -n "$cpid" ] && [ "$cpid" != "NONE" ] && [ -d "/proc/$cpid/root" ] || return 1
+    rm -f "$UI_EXIT_REQ" 2>/dev/null
+    killall _ui container_ui sf_presenter 2>/dev/null
+    $BB mkdir -p "/proc/$cpid/root/run/legacypilot-ui" 2>/dev/null
+    if [ -x "$SF_PRESENTER" ] && [ -x "/proc/$cpid/root/root/legacypilot/selfdrive/ui/_ui" ]; then
+        "$SF_PRESENTER" "/proc/$cpid/root/run/legacypilot-ui/display.sock" </dev/null >"$SF_LOG" 2>&1 &
+        sleep 0.35
+        $BB nsenter -t "$cpid" -m -n -u -i \
+            /usr/bin/unshare --mount /bin/sh -c \
+            '/usr/bin/mount --make-rprivate /; /usr/bin/mount -t proc proc /proc; export PATH=/usr/local/bin:/usr/bin:/bin; export PYTHONPATH=/root/legacypilot; export QT_QPA_PLATFORM=offscreen; export QT_QUICK_BACKEND=software; export LEGACYPILOT_SF_SOCK=/run/legacypilot-ui/display.sock; cd /root/legacypilot/selfdrive/ui && exec ./_ui' \
+            </dev/null >"$UI_LOG" 2>&1 &
+    fi
+}
 
 handle_hal_cmd() {
     cpid="$1"
@@ -87,19 +107,10 @@ handle_ui_cmd() {
     rm -f "$cmd_file" 2>/dev/null
     case "$req" in
         start*)
-            killall container_ui sf_presenter 2>/dev/null
-            $BB mkdir -p "/proc/$cpid/root/run/legacypilot-ui" 2>/dev/null
-            if [ -x "$SF_PRESENTER" ] && [ -x "/proc/$cpid/root/root/legacypilot/tools/native_ui/container_ui" ]; then
-                "$SF_PRESENTER" "/proc/$cpid/root/run/legacypilot-ui/display.sock" </dev/null >"$SF_LOG" 2>&1 &
-                sleep 0.4
-                $BB nsenter -t "$cpid" -m -n -u -i \
-                    /usr/bin/unshare --mount /bin/sh -c \
-                    '/usr/bin/mount --make-rprivate /; /usr/bin/mount -t proc proc /proc; export PATH=/usr/local/bin:/usr/bin:/bin; exec /root/legacypilot/tools/native_ui/container_ui /run/legacypilot-ui/display.sock' \
-                    </dev/null >"$UI_LOG" 2>&1 &
-            fi
+            start_native_ui "$cpid"
             ;;
         stop*)
-            killall container_ui sf_presenter 2>/dev/null
+            killall _ui container_ui sf_presenter 2>/dev/null
             ;;
     esac
     printf '%s\n' "$req" > "$ack_file" 2>/dev/null
@@ -108,7 +119,7 @@ handle_ui_cmd() {
 cleanup_host_ns_legacypilot() {
     # Stop native UI presenter/client and any host-PID-ns legacypilot processes
     # when the Droidspaces container stops (since Mali processes run in host PID ns).
-    killall sf_presenter container_ui 2>/dev/null
+    killall _ui sf_presenter container_ui 2>/dev/null
     # Send SIGINT to manager.py first for clean shutdown
     for p in $(ps -eo pid,args 2>/dev/null | $BB awk '/\/root\/legacypilot\/selfdrive\/manager\/manager\.py/ && !/awk/ {print $1}'); do
         kill -INT "$p" 2>/dev/null
@@ -131,6 +142,32 @@ cleanup_host_ns_legacypilot() {
     start camerahalserver 2>/dev/null
 }
 
+stop_all_and_container() {
+    cleanup_host_ns_legacypilot
+    if [ -r "$SSHD_PID_FILE" ]; then
+        kill "$(cat "$SSHD_PID_FILE" 2>/dev/null)" 2>/dev/null
+        rm -f "$SSHD_PID_FILE"
+    fi
+    if [ -r "$BRIDGE_PID_FILE" ]; then
+        kill "$(cat "$BRIDGE_PID_FILE" 2>/dev/null)" 2>/dev/null
+        rm -f "$BRIDGE_PID_FILE"
+    fi
+    "$CLI" -n "$NAME" stop >/dev/null 2>&1
+    rm -f "$UI_EXIT_REQ" 2>/dev/null
+}
+
+case "$1" in
+    --start-ui)
+        cpid=$("$CLI" -n "$NAME" pid 2>/dev/null)
+        start_native_ui "$cpid"
+        exit 0
+        ;;
+    --stop-all)
+        stop_all_and_container
+        exit 0
+        ;;
+esac
+
 if [ -r "$MONITOR_PID_FILE" ]; then
     old_pid=$(cat "$MONITOR_PID_FILE")
     old_cmd=$(tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null)
@@ -143,6 +180,23 @@ fi
     attached_container_pid=
 
     while true; do
+        # Keep root localhost control daemon (127.0.0.1:8766) running 24/7 even when container is stopped
+        if [ -x "$LP_HOSTD" ]; then
+            hostd_pid=$(cat "$LP_HOSTD_PID_FILE" 2>/dev/null)
+            if [ -z "$hostd_pid" ] || ! kill -0 "$hostd_pid" 2>/dev/null; then
+                "$LP_HOSTD" </dev/null >"$LP_HOSTD_LOG" 2>&1 &
+                echo $! > "$LP_HOSTD_PID_FILE"
+            fi
+        fi
+
+        # If user tapped EXIT UI inside Qt5 Sidebar, cleanly stop legacypilot + LXC container
+        if [ -f "$UI_EXIT_REQ" ]; then
+            stop_all_and_container
+            attached_container_pid=
+            sleep 1
+            continue
+        fi
+
         container_pid=$($CLI -n "$NAME" pid 2>/dev/null)
         sshd_pid=$(cat "$SSHD_PID_FILE" 2>/dev/null)
         bridge_pid=$(cat "$BRIDGE_PID_FILE" 2>/dev/null)

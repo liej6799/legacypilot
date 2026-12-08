@@ -8,6 +8,9 @@
 #include "selfdrive/ui/qt/qt_window.h"
 #include "selfdrive/ui/qt/util.h"
 #include "selfdrive/ui/qt/window.h"
+#ifdef SF_BRIDGE_RASTER
+#include "selfdrive/ui/qt/sf_bridge.h"
+#endif
 
 int main(int argc, char *argv[]) {
   setpriority(PRIO_PROCESS, 0, -20);
@@ -32,6 +35,9 @@ int main(int argc, char *argv[]) {
 
   MainWindow w;
   setMainWindow(&w);
+#ifdef SF_BRIDGE_RASTER
+  SfBridge::instance().init(&w);
+#endif
   a.installEventFilter(&w);
   return a.exec();
 }
