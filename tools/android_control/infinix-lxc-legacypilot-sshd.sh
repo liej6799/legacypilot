@@ -74,6 +74,32 @@ handle_hal_cmd() {
     printf '%s\n' "$req" > "$ack_file" 2>/dev/null
 }
 
+cleanup_host_ns_legacypilot() {
+    # Stop native UI presenter/client and any host-PID-ns legacypilot processes
+    # when the Droidspaces container stops (since Mali processes run in host PID ns).
+    killall sf_presenter container_ui 2>/dev/null
+    # Send SIGINT to manager.py first for clean shutdown
+    for p in $(ps -eo pid,args 2>/dev/null | $BB awk '/\/root\/legacypilot\/selfdrive\/manager\/manager\.py/ && !/awk/ {print $1}'); do
+        kill -INT "$p" 2>/dev/null
+    done
+    sleep 1
+    # Clean up any remaining legacypilot C++/Python processes (never touching other containers)
+    for name in camerad _modeld clocksd logcatd proclogd locationd boardd; do
+        for p in $(pidof "$name" 2>/dev/null); do
+            case "$($BB readlink "/proc/$p/exe" 2>/dev/null)" in
+                *legacypilot*) kill -9 "$p" 2>/dev/null ;;
+            esac
+        done
+    done
+    for p in $(ps -eo pid,args 2>/dev/null | $BB awk '(/\/root\/legacypilot\/selfdrive\// || /^ *[0-9]+ +selfdrive\./) && !/awk/ {print $1}'); do
+        case "$($BB readlink "/proc/$p/cwd" 2>/dev/null) $($BB readlink "/proc/$p/exe" 2>/dev/null)" in
+            *legacypilot*|*python*) kill -9 "$p" 2>/dev/null ;;
+        esac
+    done
+    echo -1 > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null
+    start camerahalserver 2>/dev/null
+}
+
 if [ -r "$MONITOR_PID_FILE" ]; then
     old_pid=$(cat "$MONITOR_PID_FILE")
     old_cmd=$(tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null)
@@ -90,7 +116,7 @@ fi
         sshd_pid=$(cat "$SSHD_PID_FILE" 2>/dev/null)
         bridge_pid=$(cat "$BRIDGE_PID_FILE" 2>/dev/null)
 
-        if [ -z "$container_pid" ] || [ ! -d "/proc/$container_pid/ns" ]; then
+        if [ -z "$container_pid" ] || [ "$container_pid" = "NONE" ] || [ ! -d "/proc/$container_pid/ns" ]; then
             if [ -n "$sshd_pid" ]; then
                 kill "$sshd_pid" 2>/dev/null
                 rm -f "$SSHD_PID_FILE"
@@ -99,7 +125,10 @@ fi
                 kill "$bridge_pid" 2>/dev/null
                 rm -f "$BRIDGE_PID_FILE"
             fi
-            attached_container_pid=
+            if [ -n "$attached_container_pid" ]; then
+                cleanup_host_ns_legacypilot
+                attached_container_pid=
+            fi
             sleep 2
             continue
         fi
