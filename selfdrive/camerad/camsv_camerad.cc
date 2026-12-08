@@ -17,7 +17,7 @@
  *   CAMSV_WIDTH       output I420 width  (default: 1164)
  *   CAMSV_HEIGHT      output I420 height (default: 874)
  *   CAMSV_TARGET_FPS  publish FPS        (default: 20, matching openpilot DT_MDL)
- *   CAMSV_FOCUS_DAC   "auto" for startup autofocus (default), 0..1023 to lock, -1 to disable VCM
+ *   CAMSV_FOCUS_DAC   "auto" for continuous autofocus (default), 0..1023 to lock, -1 to disable VCM
  *   CAMSV_EXP_MAX     max exposure lines (default: 4800 -> keeps full 30 fps)
  *   CAMSV_FLIP_180    set to 1 to rotate 180 deg if phone is mounted inverted
  *   CAMSV_NO_GPU      set to 1 to force 4-thread CPU debayer instead of Mali OpenCL
@@ -586,10 +586,10 @@ void dmabuf_sync(int fd, bool start) {
   ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
 }
 
-class StartupAutofocus {
+class ContrastAutofocus {
 public:
-  void update(int fd, const VisionBuf &frame, bool gpu_debayer) {
-    if (done || fd < 0) return;
+  void update(int fd, const VisionBuf &frame, bool gpu_debayer, uint64_t now) {
+    if (phase == Phase::DISABLED || fd < 0) return;
 
     // Wait for exposure to settle initially, and for queued frames and lens motion after each move.
     if (frames_to_skip > 0) {
@@ -597,33 +597,88 @@ public:
       return;
     }
 
+    if (phase == Phase::LOCKED) {
+      if (now < next_sample) return;
+      next_sample = now + 200000000ULL;
+    }
     if (gpu_debayer) dmabuf_sync(frame.fd, true);
-    score_sum += sharpness(frame);
+    const double frame_score = sharpness(frame);
     if (gpu_debayer) dmabuf_sync(frame.fd, false);
+
+    if (phase == Phase::LOCKED) {
+      monitor(fd, frame_score);
+      return;
+    }
+
+    score_sum += frame_score;
     if (++sample_count < 3) return;
 
     const double score = score_sum / sample_count;
-    if (position == kDefaultFocusDac) fallback_score = score;
     if (score > best_score) {
       best_score = score;
       best_position = position;
     }
 
-    if (!fine_scan && position == kMaxFocusDac) {
-      fine_scan = true;
-      fine_end = std::min(kMaxFocusDac, best_position + 64);
-      move(fd, std::max(0, best_position - 64));
-    } else if (fine_scan && position == fine_end) {
-      // Keep the known position if the scene provides little evidence of a better one.
-      finish(fd, best_score > fallback_score * 1.05 ? best_position : kDefaultFocusDac);
-    } else if (!fine_scan && position == kDefaultFocusDac) {
-      move(fd, 0);
-    } else {
-      move(fd, fine_scan ? std::min(fine_end, position + 16) : std::min(kMaxFocusDac, position + 64));
+    switch (phase) {
+      case Phase::REFERENCE:
+        fallback_score = score;
+        begin_coarse(fd, 0, kMaxFocusDac);
+        break;
+      case Phase::COARSE:
+        if (position < scan_end) {
+          move(fd, std::min(scan_end, position + scan_step));
+        } else if (local_scan && (best_score < fallback_score * 1.10 ||
+                                 best_position == scan_start || best_position == scan_end)) {
+          local_scan = false;
+          begin_coarse(fd, 0, kMaxFocusDac);
+        } else {
+          phase = Phase::FINE;
+          const int radius = scan_step;
+          scan_end = std::min(kMaxFocusDac, best_position + radius);
+          move(fd, std::max(0, best_position - radius));
+        }
+        break;
+      case Phase::FINE:
+        if (position < scan_end) {
+          move(fd, std::min(scan_end, position + 16));
+        } else {
+          finish(fd, best_score > fallback_score * 1.05 ? best_position : fallback_position, now);
+        }
+        break;
+      case Phase::LOCKED:
+      case Phase::DISABLED:
+        break;
     }
   }
 
 private:
+  enum class Phase { REFERENCE, COARSE, FINE, LOCKED, DISABLED };
+
+  void monitor(int fd, double score) {
+    // Seed the reference with the actual image after returning to the selected position.
+    if (reference_score > 0.0 && score < reference_score * 0.74) {
+      if (++soft_samples < 5) return;
+      LOGW("CAMSV autofocus detected sustained blur (sharpness %.1f, reference %.1f)", score, reference_score);
+      fallback_score = score;
+      fallback_position = position;
+      best_score = 0.0;
+      best_position = position;
+      local_scan = true;
+      begin_coarse(fd, std::max(0, position - 96), std::min(kMaxFocusDac, position + 96));
+    } else {
+      soft_samples = 0;
+      reference_score = std::max(score, reference_score * 0.98 + score * 0.02);
+    }
+  }
+
+  void begin_coarse(int fd, int start, int end) {
+    phase = Phase::COARSE;
+    scan_start = start;
+    scan_end = end;
+    scan_step = local_scan ? 32 : 64;
+    move(fd, start);
+  }
+
   static double sharpness(const VisionBuf &frame) {
     // Sample second differences in the center half of the luma image.
     const int width = frame.width;
@@ -645,7 +700,9 @@ private:
 
   void move(int fd, int next_position) {
     if (set_ctrl(fd, kCidFocusAbsolute, next_position) < 0) {
-      finish(fd, best_position);
+      LOGW("CAMSV autofocus could not move to DAC=%d: %s", next_position, std::strerror(errno));
+      set_ctrl(fd, kCidFocusAbsolute, fallback_position);
+      phase = Phase::DISABLED;
       return;
     }
     position = next_position;
@@ -654,26 +711,33 @@ private:
     sample_count = 0;
   }
 
-  void finish(int fd, int selected) {
-    done = true;
-    if (set_ctrl(fd, kCidFocusAbsolute, selected) == 0) {
-      LOGW("CAMSV startup autofocus locked at DAC=%d (best sharpness %.1f, fixed-position baseline %.1f)",
-           selected, best_score, fallback_score);
-    } else {
-      LOGW("CAMSV startup autofocus could not set DAC=%d: %s", selected, std::strerror(errno));
-    }
+  void finish(int fd, int selected, uint64_t now) {
+    phase = Phase::LOCKED;
+    move(fd, selected);
+    if (phase == Phase::DISABLED) return;
+    LOGW("CAMSV autofocus locked at DAC=%d (best sharpness %.1f, pre-scan %.1f)",
+         selected, best_score, fallback_score);
+    next_sample = now + 3000000000ULL;
+    reference_score = 0.0;
+    soft_samples = 0;
   }
 
+  Phase phase = Phase::REFERENCE;
   int position = kDefaultFocusDac;
   int best_position = kDefaultFocusDac;
-  int fine_end = 0;
+  int fallback_position = kDefaultFocusDac;
+  int scan_start = 0;
+  int scan_end = kMaxFocusDac;
+  int scan_step = 64;
   int frames_to_skip = 12;
   int sample_count = 0;
+  int soft_samples = 0;
+  uint64_t next_sample = 0;
   double score_sum = 0.0;
   double best_score = 0.0;
   double fallback_score = 0.0;
-  bool fine_scan = false;
-  bool done = false;
+  double reference_score = 0.0;
+  bool local_scan = false;
 };
 
 /* ---- CPU Fallback LUT + 4-thread Debayer (Planar I420) ---- */
@@ -1024,7 +1088,7 @@ int main() {
     if (ioctl(vfd, VIDIOC_STREAMON, &bt) < 0) goto cleanup;
     streaming = true;
 
-    StartupAutofocus focus_scan;
+    ContrastAutofocus focus_scan;
     if (focus_dac >= 0) {
       vcm_fd = open("/dev/v4l-subdev1", O_RDWR);
       if (vcm_fd >= 0 && set_ctrl(vcm_fd, kCidFocusAbsolute, focus_dac) == 0) {
@@ -1110,7 +1174,7 @@ int main() {
           dmabuf_sync(dbufs[idx], false);
         }
 
-        if (autofocus) focus_scan.update(vcm_fd, *vbuf, gpu_debayer.is_ready());
+        if (autofocus) focus_scan.update(vcm_fd, *vbuf, gpu_debayer.is_ready(), ts_eof);
         vbuf->set_frame_id(pub_frame_id);
         VisionIpcBufExtra extra = {
           .frame_id = pub_frame_id,
