@@ -16,6 +16,7 @@ enum SfCmdType : uint32_t {
   SF_CMD_PRESENT         = 2,  // present camera slot + vector/text HUD
   SF_CMD_SET_VISIBLE     = 3,  // payload: uint32_t visible (0 or 1)
   SF_CMD_PING            = 4,
+  SF_CMD_EXIT            = 5,  // cleanly hide, release touch, and terminate sf_presenter
 };
 
 enum SfEvtType : uint32_t {

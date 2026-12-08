@@ -731,7 +731,14 @@ int main(int argc, char** argv) {
         continue;
       }
 
-      if (hdr.type == SF_CMD_SET_VISIBLE && payload.size() >= sizeof(uint32_t)) {
+      if (hdr.type == SF_CMD_EXIT) {
+        if (recvd_fd >= 0) close(recvd_fd);
+        printf("sf_presenter: SF_CMD_EXIT received -> closing cleanly\n");
+        fflush(stdout);
+        set_ui_visible(false, -1);
+        g_running = 0;
+        break;
+      } else if (hdr.type == SF_CMD_SET_VISIBLE && payload.size() >= sizeof(uint32_t)) {
         uint32_t vis = 0;
         memcpy(&vis, payload.data(), sizeof(vis));
         set_ui_visible(vis != 0, client_fd);

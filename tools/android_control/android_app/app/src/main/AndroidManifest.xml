@@ -22,5 +22,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".NativeUiLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:icon="@drawable/ic_native_ui_vector"
+            android:label="LegacyPilot UI"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:roundIcon="@drawable/ic_native_ui_vector"
+            android:taskAffinity="com.legacypilot.control.nativeui"
+            android:theme="@style/Theme.LegacyPilotControl.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

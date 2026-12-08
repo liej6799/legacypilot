@@ -36,6 +36,8 @@ DEFAULT_PORT = int(os.environ.get("LEGACYPILOT_BRIDGE_PORT", "8765"))
 CTRL_DIR = Path(os.environ.get("LEGACYPILOT_CTRL_DIR", "/run/legacypilot-ctrl"))
 HAL_CMD_FILE = CTRL_DIR / "hal_cmd"
 HAL_ACK_FILE = CTRL_DIR / "hal_ack"
+UI_CMD_FILE = CTRL_DIR / "ui_cmd"
+UI_ACK_FILE = CTRL_DIR / "ui_ack"
 MANAGER_LOG_FILE = Path(os.environ.get("LEGACYPILOT_MANAGER_LOG", "/tmp/legacypilot-manager.log"))
 GPU_OPP_PATH = Path("/proc/gpufreqv2/fix_target_opp_index")
 
@@ -263,24 +265,32 @@ def _read_local_system_stats() -> Dict[str, Any]:
   }
 
 
-def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
+def _request_host_cmd(cmd_file: Path, ack_file: Path, action: str, timeout_s: float = 2.5) -> bool:
   try:
     CTRL_DIR.mkdir(parents=True, exist_ok=True)
-    prev_ack = HAL_ACK_FILE.read_text().strip() if HAL_ACK_FILE.exists() else ""
+    prev_ack = ack_file.read_text().strip() if ack_file.exists() else ""
     req_id = f"{action}:{int(time.time() * 1000)}"
-    HAL_CMD_FILE.write_text(req_id + "\n")
+    cmd_file.write_text(req_id + "\n")
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-      if HAL_ACK_FILE.exists():
-        cur_ack = HAL_ACK_FILE.read_text().strip()
+      if ack_file.exists():
+        cur_ack = ack_file.read_text().strip()
         if cur_ack == req_id or (cur_ack and cur_ack != prev_ack and cur_ack.startswith(action)):
           return True
-      if not HAL_CMD_FILE.exists():
+      if not cmd_file.exists():
         return True
       time.sleep(0.1)
   except OSError:
     return False
   return False
+
+
+def _request_host_hal(action: str, timeout_s: float = 2.5) -> bool:
+  return _request_host_cmd(HAL_CMD_FILE, HAL_ACK_FILE, action, timeout_s=timeout_s)
+
+
+def _request_native_ui(action: str, timeout_s: float = 3.5) -> bool:
+  return _request_host_cmd(UI_CMD_FILE, UI_ACK_FILE, action, timeout_s=timeout_s)
 
 
 def _get_log_meta(path: Path) -> Tuple[str, int]:
@@ -1054,6 +1064,16 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
     if path == "/api/restart":
       result = BRIDGE.restart_openpilot(bench_mode=body.get("benchMode"), gpu_opp=body.get("gpuOpp"))
       self._send_json(200 if result.get("ok") else 500, result)
+      return
+
+    if path == "/api/native_ui/start":
+      ok = _request_native_ui("start", timeout_s=4.0)
+      self._send_json(200 if ok else 500, {"ok": ok, "action": "start"})
+      return
+
+    if path == "/api/native_ui/stop":
+      ok = _request_native_ui("stop", timeout_s=3.0)
+      self._send_json(200 if ok else 500, {"ok": ok, "action": "stop"})
       return
 
     self._send_json(404, {"ok": False, "error": f"Unknown endpoint: {path}"})

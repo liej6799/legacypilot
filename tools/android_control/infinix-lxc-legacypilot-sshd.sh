@@ -56,6 +56,10 @@ sync_container_devs() {
     done
 }
 
+SF_PRESENTER=/data/local/Droidspaces/bin/sf_presenter
+SF_LOG=/data/local/tmp/sf_presenter.log
+UI_LOG=/data/local/tmp/container_ui.log
+
 handle_hal_cmd() {
     cpid="$1"
     cmd_file="/proc/$cpid/root/run/legacypilot-ctrl/hal_cmd"
@@ -69,6 +73,33 @@ handle_hal_cmd() {
             ;;
         start*)
             start camerahalserver 2>/dev/null
+            ;;
+    esac
+    printf '%s\n' "$req" > "$ack_file" 2>/dev/null
+}
+
+handle_ui_cmd() {
+    cpid="$1"
+    cmd_file="/proc/$cpid/root/run/legacypilot-ctrl/ui_cmd"
+    ack_file="/proc/$cpid/root/run/legacypilot-ctrl/ui_ack"
+    [ -f "$cmd_file" ] || return 0
+    req=$(cat "$cmd_file" 2>/dev/null | tr -d '\r\n')
+    rm -f "$cmd_file" 2>/dev/null
+    case "$req" in
+        start*)
+            killall container_ui sf_presenter 2>/dev/null
+            $BB mkdir -p "/proc/$cpid/root/run/legacypilot-ui" 2>/dev/null
+            if [ -x "$SF_PRESENTER" ] && [ -x "/proc/$cpid/root/root/legacypilot/tools/native_ui/container_ui" ]; then
+                "$SF_PRESENTER" "/proc/$cpid/root/run/legacypilot-ui/display.sock" </dev/null >"$SF_LOG" 2>&1 &
+                sleep 0.4
+                $BB nsenter -t "$cpid" -m -n -u -i \
+                    /usr/bin/unshare --mount /bin/sh -c \
+                    '/usr/bin/mount --make-rprivate /; /usr/bin/mount -t proc proc /proc; export PATH=/usr/local/bin:/usr/bin:/bin; exec /root/legacypilot/tools/native_ui/container_ui /run/legacypilot-ui/display.sock' \
+                    </dev/null >"$UI_LOG" 2>&1 &
+            fi
+            ;;
+        stop*)
+            killall container_ui sf_presenter 2>/dev/null
             ;;
     esac
     printf '%s\n' "$req" > "$ack_file" 2>/dev/null
@@ -135,6 +166,7 @@ fi
 
         sync_container_devs "$container_pid"
         handle_hal_cmd "$container_pid"
+        handle_ui_cmd "$container_pid"
 
         # If container restarted, bounce sshd and bridge into the new container namespaces
         if [ "$container_pid" != "$attached_container_pid" ]; then

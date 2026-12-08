@@ -7,4 +7,10 @@
         <item name="android:statusBarColor">@color/bg_canvas</item>
         <item name="android:navigationBarColor">@color/bg_canvas</item>
     </style>
+
+    <style name="Theme.LegacyPilotControl.Translucent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

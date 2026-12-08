@@ -7,9 +7,11 @@
  * over /run/legacypilot-ui/display.sock with zero CPU pixel copy.
  */
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -23,6 +25,7 @@
 
 #include <algorithm>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "cereal/messaging/messaging.h"
@@ -191,6 +194,31 @@ static void copy_floats(std::vector<float>& dst, const ListReader& src) {
   for (auto v : src) dst.push_back((float)v);
 }
 
+static void fire_bridge_post(const std::string& path, const std::string& body) {
+  std::thread([path, body]() {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    struct timeval tv = {5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in sa = {};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(8765);
+    inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    if (connect(fd, (struct sockaddr*)&sa, sizeof(sa)) == 0) {
+      char req[512];
+      int n = snprintf(req, sizeof(req),
+                       "POST %s HTTP/1.0\r\nHost: 127.0.0.1\r\n"
+                       "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n%s",
+                       path.c_str(), body.size(), body.c_str());
+      if (n > 0) (void)send(fd, req, (size_t)n, MSG_NOSIGNAL);
+      char drain[256];
+      while (recv(fd, drain, sizeof(drain), 0) > 0) {}
+    }
+    close(fd);
+  }).detach();
+}
+
 struct CachedModel {
   bool valid = false;
   float exec_ms = 0.0f;
@@ -247,9 +275,14 @@ int main(int argc, char** argv) {
   float panda_volts = 0.0f;
   int last_cam_slot = -1;
 
-  // Touch button bounds (landscape)
+  // Touch button bounds (landscape left sidebar)
   const float sb_w = 360.0f;
-  const float btn_x = 24.0f, btn_y = scr_h - 120.0f, btn_w = sb_w - 48.0f, btn_h = 84.0f;
+  const float op_btn_x = 24.0f, op_btn_y = scr_h - 216.0f, op_btn_w = sb_w - 48.0f, op_btn_h = 80.0f;
+  const float exit_btn_x = 24.0f, exit_btn_y = scr_h - 116.0f, exit_btn_w = sb_w - 48.0f, exit_btn_h = 84.0f;
+  double last_op_click_t = 0.0;
+  double last_mgr_t = 0.0;
+  double last_cam_recv_t = 0.0;
+  double last_mod_recv_t = 0.0;
 
   HudBuilder hud;
   std::vector<uint8_t> evt_buf;
@@ -277,13 +310,31 @@ int main(int argc, char** argv) {
           SfTouchEvent te = {};
           memcpy(&te, evt_buf.data(), sizeof(te));
           if (te.action == SF_TOUCH_UP) {
-            // Check HIDE -> ANDROID button
-            if (te.x >= btn_x && te.x <= btn_x + btn_w && te.y >= btn_y && te.y <= btn_y + btn_h) {
-              uint32_t hide = 0;
-              send_msg(sfd, SF_CMD_SET_VISIBLE, &hide, sizeof(hide));
-              visible = false;
-              printf("container_ui: HIDE button tapped -> returning to Android\n");
+            // 1) EXIT button -> completely close UI & sf_presenter
+            if (te.x >= exit_btn_x && te.x <= exit_btn_x + exit_btn_w &&
+                te.y >= exit_btn_y && te.y <= exit_btn_y + exit_btn_h) {
+              printf("container_ui: EXIT button tapped -> shutting down native UI\n");
               fflush(stdout);
+              send_msg(sfd, SF_CMD_EXIT, nullptr, 0);
+              g_running = 0;
+              break;
+            }
+            // 2) START / STOP openpilot button
+            if (te.x >= op_btn_x && te.x <= op_btn_x + op_btn_w &&
+                te.y >= op_btn_y && te.y <= op_btn_y + op_btn_h) {
+              double now = now_sec();
+              if (now - last_op_click_t > 2.0) {
+                last_op_click_t = now;
+                bool op_running = (now - last_mgr_t) < 4.0 && active_svcs > 0;
+                if (op_running) {
+                  printf("container_ui: STOP openpilot tapped\n");
+                  fire_bridge_post("/api/stop", "{\"restoreCameraHal\":true}");
+                } else {
+                  printf("container_ui: START openpilot tapped\n");
+                  fire_bridge_post("/api/start", "{\"benchMode\":true,\"gpuOpp\":15}");
+                }
+                fflush(stdout);
+              }
             }
           }
         }
@@ -326,6 +377,7 @@ int main(int argc, char** argv) {
       if (buf != nullptr) {
         last_cam_slot = (int)buf->idx;
         double t = now_sec();
+        last_cam_recv_t = t;
         if (last_cam_t > 0.0 && extra.frame_id > last_cam_fid && (t - last_cam_t) >= 0.5) {
           cam_fps = (extra.frame_id - last_cam_fid) / (t - last_cam_t);
           last_cam_fid = extra.frame_id;
@@ -344,6 +396,7 @@ int main(int argc, char** argv) {
     double tnow = now_sec();
 
     if (sm.updated("modelV2")) {
+      last_mod_recv_t = tnow;
       auto m = sm["modelV2"].getModelV2();
       model.valid = true;
       model.exec_ms = m.getModelExecutionTime() * 1000.0f;
@@ -392,6 +445,7 @@ int main(int argc, char** argv) {
     }
 
     if (sm.updated("managerState")) {
+      last_mgr_t = tnow;
       auto procs = sm["managerState"].getManagerState().getProcesses();
       total_svcs = (int)procs.size();
       active_svcs = 0;
@@ -501,18 +555,39 @@ int main(int argc, char** argv) {
     snprintf(line, sizeof(line), "SVCS : %d / %d", active_svcs, total_svcs);
     hud.add_text(34.0f, 384.0f, 3.0f, rgba(63, 185, 80, 255), line);
 
-    // Compact live services list
+    // Clear stale telemetry when openpilot is stopped
+    bool cam_alive = (tnow - last_cam_recv_t) < 2.5 && last_cam_recv_t > 0.0;
+    bool mod_alive = (tnow - last_mod_recv_t) < 2.5 && last_mod_recv_t > 0.0;
+    bool mgr_alive = (tnow - last_mgr_t) < 4.0 && last_mgr_t > 0.0;
+    if (!cam_alive) { cam_fps = 0.0; last_cam_slot = -1; }
+    if (!mod_alive) { mod_fps = 0.0; model.valid = false; }
+    if (!mgr_alive) { active_svcs = 0; running_names.clear(); }
+
+    // Compact live services list (fit above START/STOP + EXIT buttons)
     hud.add_text(24.0f, 444.0f, 2.5f, rgba(139, 148, 158, 255), "ACTIVE SERVICES");
-    int max_show = std::min((int)running_names.size(), 14);
+    int max_show = std::min((int)running_names.size(), 11);
     for (int i = 0; i < max_show; i++) {
       hud.add_rect(24.0f, 478.0f + i * 32.0f + 5.0f, 10.0f, 10.0f, rgba(63, 185, 80, 255));
       hud.add_text(44.0f, 478.0f + i * 32.0f, 2.5f, rgba(240, 246, 252, 240), running_names[i].c_str());
     }
+    if (running_names.empty()) {
+      hud.add_text(24.0f, 486.0f, 2.5f, rgba(139, 148, 158, 220), "OPENPILOT STOPPED");
+    }
 
-    // Bottom HIDE -> ANDROID button
-    hud.add_rect(btn_x, btn_y, btn_w, btn_h, rgba(35, 134, 54, 235));
-    hud.add_text(btn_x + 30.0f, btn_y + 20.0f, 3.0f, rgba(255, 255, 255, 255), "HIDE -> ANDROID");
-    hud.add_text(btn_x + 42.0f, btn_y + 52.0f, 2.0f, rgba(220, 240, 225, 230), "VOL- TO TOGGLE");
+    // START / STOP Openpilot button
+    bool op_running = mgr_alive && active_svcs > 0;
+    if (op_running) {
+      hud.add_rect(op_btn_x, op_btn_y, op_btn_w, op_btn_h, rgba(210, 153, 34, 235));
+      hud.add_text(op_btn_x + 36.0f, op_btn_y + 28.0f, 3.0f, rgba(13, 17, 23, 255), "STOP OPENPILOT");
+    } else {
+      hud.add_rect(op_btn_x, op_btn_y, op_btn_w, op_btn_h, rgba(35, 134, 54, 235));
+      hud.add_text(op_btn_x + 28.0f, op_btn_y + 28.0f, 3.0f, rgba(255, 255, 255, 255), "START OPENPILOT");
+    }
+
+    // EXIT button (red -> completely closes native UI & sf_presenter back to Android)
+    hud.add_rect(exit_btn_x, exit_btn_y, exit_btn_w, exit_btn_h, rgba(218, 54, 51, 240));
+    hud.add_text(exit_btn_x + 56.0f, exit_btn_y + 20.0f, 3.5f, rgba(255, 255, 255, 255), "EXIT UI");
+    hud.add_text(exit_btn_x + 38.0f, exit_btn_y + 54.0f, 2.0f, rgba(255, 225, 225, 230), "CLOSE TO ANDROID");
 
     // Pack and send SF_CMD_PRESENT
     SfPresentHeader ph = {};
