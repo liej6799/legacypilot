@@ -501,10 +501,12 @@ void AnnotatedCameraWidget::updateFrameMat() {
   if (active_stream_type == VISION_STREAM_ROAD) {
     s->road_intrinsics = intrinsic_matrix;
   }
+  const float frame_cx = stream_width > 0 ? stream_width / 2.0f : intrinsic_matrix.v[2];
+  const float frame_cy = stream_height > 0 ? stream_height / 2.0f : intrinsic_matrix.v[5];
   s->car_space_transform.reset();
   s->car_space_transform.translate(w / 2 - x_offset, h / 2 - y_offset)
       .scale(zoom, zoom)
-      .translate(-intrinsic_matrix.v[2], -intrinsic_matrix.v[5]);
+      .translate(-frame_cx, -frame_cy);
   #endif
 }
 

@@ -236,23 +236,27 @@ void CameraWidget::updateFrameMat() {
         zoom = 2.0;
       } else {
         intrinsic_matrix = road_camera_intrinsics(stream_width, stream_height, FCAM_INTRINSIC_MATRIX);
-        zoom = std::max({1.1f, w / (2 * intrinsic_matrix.v[2]), h / (2 * intrinsic_matrix.v[5])});
+      }
+      const float frame_width = stream_width > 0 ? stream_width : 2 * intrinsic_matrix.v[2];
+      const float frame_height = stream_height > 0 ? stream_height : 2 * intrinsic_matrix.v[5];
+      if (active_stream_type != VISION_STREAM_WIDE_ROAD) {
+        zoom = std::max({1.1f, w / frame_width, h / frame_height});
       }
       const vec3 inf = {{1000., 0., 0.}};
       const vec3 Ep = matvecmul3(calibration, inf);
       const vec3 Kep = matvecmul3(intrinsic_matrix, Ep);
 
-      float x_offset_ = (Kep.v[0] / Kep.v[2] - intrinsic_matrix.v[2]) * zoom;
-      float y_offset_ = (Kep.v[1] / Kep.v[2] - intrinsic_matrix.v[5]) * zoom;
+      float x_offset_ = (Kep.v[0] / Kep.v[2] - frame_width / 2) * zoom;
+      float y_offset_ = (Kep.v[1] / Kep.v[2] - frame_height / 2) * zoom;
 
-      float max_x_offset = std::max(0.0f, intrinsic_matrix.v[2] * zoom - w / 2 - 5);
-      float max_y_offset = std::max(0.0f, intrinsic_matrix.v[5] * zoom - h / 2 - 5);
+      float max_x_offset = std::max(0.0f, frame_width / 2 * zoom - w / 2 - 5);
+      float max_y_offset = std::max(0.0f, frame_height / 2 * zoom - h / 2 - 5);
 
       x_offset = std::clamp(x_offset_, -max_x_offset, max_x_offset);
       y_offset = std::clamp(y_offset_, -max_y_offset, max_y_offset);
 
-      float zx = zoom * 2 * intrinsic_matrix.v[2] / w;
-      float zy = zoom * 2 * intrinsic_matrix.v[5] / h;
+      float zx = zoom * frame_width / w;
+      float zy = zoom * frame_height / h;
       const mat4 frame_transform = {{
         zx, 0.0, 0.0, -x_offset / w * 2,
         0.0, zy, 0.0, y_offset / h * 2,

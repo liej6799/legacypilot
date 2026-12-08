@@ -210,6 +210,10 @@ int main(int argc, char **argv) {
   if (!do_exit) {
     const VisionBuf *b = &vipc_client_main.buffers[0];
     LOGW("connected main cam with buffer size: %d (%d x %d)", b->len, b->width, b->height);
+    const mat3 &intrinsics = main_wide_camera ? ECAM_INTRINSIC_MATRIX :
+                            road_camera_intrinsics(b->width, b->height, FCAM_INTRINSIC_MATRIX);
+    LOGW("main cam intrinsics: fx=%.2f fy=%.2f cx=%.2f cy=%.2f",
+         intrinsics.v[0], intrinsics.v[4], intrinsics.v[2], intrinsics.v[5]);
 
     if (use_extra_client) {
       const VisionBuf *wb = &vipc_client_extra.buffers[0];
