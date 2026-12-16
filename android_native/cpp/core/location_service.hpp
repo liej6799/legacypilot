@@ -342,8 +342,9 @@ class LocalizerService {
     msg.excessive_resets = (reset_tracker_ > kMaxResetTracker);
     msg.inputs_ok = are_inputs_ok();
     msg.sensors_ok = msg.inputs_ok;
-    msg.gps_ok = gps_mode_;
+    msg.gps_ok = is_gps_ok();
     msg.time_since_reset = kf_->get_filter_time() - last_reset_time_;
+    update_reset_tracker();
 
     if (fix_ecef_std.norm() < kValidPosStd && calibrated_ && msg.time_since_reset > kValidTimeSinceReset) {
       msg.status = LiveLocationKalmanMsg::Status::Valid;
@@ -356,9 +357,123 @@ class LocalizerService {
     return msg;
   }
 
+  // Exact stock selfdrive/locationd/locationd.cc:349-405 handle_gps()
+  static constexpr double kGpsTimeout = 10.0;
+
+  void determine_gps_mode(double current_time) noexcept {
+    if (!std::isnan(last_gps_msg_) && (current_time - last_gps_msg_) > kGpsTimeout) {
+      gps_mode_ = false;
+    }
+  }
+
+  bool is_gps_ok() const noexcept { return gps_mode_; }
+
+  // Exact stock selfdrive/locationd/locationd.cc:585-592 update_reset_tracker()
+  void update_reset_tracker() noexcept {
+    if (is_gps_ok()) {
+      reset_tracker_ *= kDecay;
+    } else {
+      reset_tracker_ = 0.0;
+    }
+  }
+
+  void handle_gps(double current_time, const GpsLocationMsg& log, double sensor_time_offset = 0.0) {
+    const bool gps_invalid_flag = (log.flags % 2U == 0U);
+    const bool gps_unreasonable =
+        Eigen::Vector2d(log.accuracy, log.vertical_accuracy).norm() >= kSaneGpsUncertainty;
+    const bool gps_accuracy_insane =
+        (log.vertical_accuracy <= 0.0) || (log.speed_accuracy <= 0.0) || (log.bearing_accuracy_deg <= 0.0);
+    const bool gps_lat_lng_alt_insane =
+        (std::abs(log.latitude) > 90.0) || (std::abs(log.longitude) > 180.0) ||
+        (std::abs(log.altitude) > kAltitudeSanityCheck);
+    const Eigen::Vector3d v_ned(log.v_ned[0], log.v_ned[1], log.v_ned[2]);
+    const bool gps_vel_insane = v_ned.norm() > kTransSanityCheck;
+
+    if (gps_invalid_flag || gps_unreasonable || gps_accuracy_insane ||
+        gps_lat_lng_alt_insane || gps_vel_insane) {
+      determine_gps_mode(current_time);
+      return;
+    }
+
+    const double sensor_time = current_time - sensor_time_offset;
+    gps_mode_ = true;
+    const Geodetic geodetic{log.latitude, log.longitude, log.altitude};
+    converter_ = std::make_unique<LocalCoord>(geodetic);
+
+    const Eigen::VectorXd ecef_pos = converter_->ned2ecef({0.0, 0.0, 0.0}).to_vector();
+    const Eigen::VectorXd ecef_vel =
+        converter_->ned2ecef({v_ned(0), v_ned(1), v_ned(2)}).to_vector() - ecef_pos;
+    const double ecef_pos_std =
+        std::sqrt(std::pow(log.accuracy, 2) + std::pow(log.vertical_accuracy, 2));
+    const MatrixXdr ecef_pos_R =
+        Eigen::Vector3d::Constant(std::pow(ecef_pos_std, 2)).asDiagonal();
+    const MatrixXdr ecef_vel_R =
+        Eigen::Vector3d::Constant(std::pow(log.speed_accuracy, 2)).asDiagonal();
+
+    unix_timestamp_millis_ = log.unix_timestamp_millis;
+    const Eigen::VectorXd x = kf_->get_x();
+    const double gps_est_error =
+        (x.segment<STATE_ECEF_POS_LEN>(STATE_ECEF_POS_START) - ecef_pos).norm();
+
+    const Eigen::VectorXd qv = x.segment<STATE_ECEF_ORIENTATION_LEN>(STATE_ECEF_ORIENTATION_START);
+    const Eigen::VectorXd orientation_ecef = ::quat2euler(Eigen::Quaterniond(qv(0), qv(1), qv(2), qv(3)));
+    const Eigen::VectorXd orientation_ned =
+        ned_euler_from_ecef({ecef_pos(0), ecef_pos(1), ecef_pos(2)}, orientation_ecef);
+    const Eigen::Vector3d orientation_ned_gps(0.0, 0.0, log.bearing_deg * (std::numbers::pi / 180.0));
+    Eigen::Vector3d orientation_error = (orientation_ned - orientation_ned_gps).array() - std::numbers::pi;
+    for (int i = 0; i < 3; ++i) {
+      orientation_error(i) = std::fmod(orientation_error(i), 2.0 * std::numbers::pi);
+      if (orientation_error(i) < 0.0) orientation_error(i) += 2.0 * std::numbers::pi;
+      orientation_error(i) -= std::numbers::pi;
+    }
+
+    const Eigen::Quaterniond init_q =
+        ::euler2quat(ecef_euler_from_ned({ecef_pos(0), ecef_pos(1), ecef_pos(2)}, orientation_ned_gps));
+    Eigen::VectorXd initial_pose_ecef_quat(4);
+    initial_pose_ecef_quat << init_q.w(), init_q.x(), init_q.y(), init_q.z();
+
+    if (ecef_vel.norm() > 5.0 && orientation_error.norm() > 1.0) {
+      reset_kalman_from_gps(sensor_time, initial_pose_ecef_quat, ecef_pos, ecef_vel, ecef_pos_R, ecef_vel_R);
+      kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_ORIENTATION_FROM_GPS, {initial_pose_ecef_quat});
+    } else if (gps_est_error > 100.0) {
+      reset_kalman_from_gps(sensor_time, initial_pose_ecef_quat, ecef_pos, ecef_vel, ecef_pos_R, ecef_vel_R);
+    }
+
+    last_gps_msg_ = sensor_time;
+    kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_POS, {ecef_pos}, {ecef_pos_R});
+    kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_VEL, {ecef_vel}, {ecef_vel_R});
+  }
+
   Eigen::VectorXd state() const { return kf_->get_x(); }
 
  private:
+  void reset_kalman_from_gps(double current_time,
+                             const Eigen::VectorXd& init_orient,
+                             const Eigen::VectorXd& init_pos,
+                             const Eigen::VectorXd& init_vel,
+                             const MatrixXdr& init_pos_R,
+                             const MatrixXdr& init_vel_R) {
+    Eigen::VectorXd cur_x = kf_->get_x();
+    MatrixXdr cur_P = kf_->get_P();
+    MatrixXdr init_P = kf_->get_initial_P();
+    cur_x.segment<STATE_ECEF_ORIENTATION_LEN>(STATE_ECEF_ORIENTATION_START) = init_orient;
+    cur_x.segment<STATE_ECEF_VELOCITY_LEN>(STATE_ECEF_VELOCITY_START) = init_vel;
+    cur_x.segment<STATE_ECEF_POS_LEN>(STATE_ECEF_POS_START) = init_pos;
+    init_P.block<STATE_ECEF_POS_ERR_LEN, STATE_ECEF_POS_ERR_LEN>(
+        STATE_ECEF_POS_ERR_START, STATE_ECEF_POS_ERR_START).diagonal() = init_pos_R.diagonal();
+    init_P.block<STATE_ECEF_VELOCITY_ERR_LEN, STATE_ECEF_VELOCITY_ERR_LEN>(
+        STATE_ECEF_VELOCITY_ERR_START, STATE_ECEF_VELOCITY_ERR_START).diagonal() = init_vel_R.diagonal();
+    const int rem = static_cast<int>(init_P.rows()) -
+                    (STATE_ECEF_POS_ERR_LEN + STATE_ECEF_ORIENTATION_ERR_LEN + STATE_ECEF_VELOCITY_ERR_LEN);
+    if (rem > 0) {
+      init_P.block(STATE_ANGULAR_VELOCITY_ERR_START, STATE_ANGULAR_VELOCITY_ERR_START, rem, rem).diagonal() =
+          cur_P.block(STATE_ANGULAR_VELOCITY_ERR_START, STATE_ANGULAR_VELOCITY_ERR_START, rem, rem).diagonal();
+    }
+    kf_->init_state(cur_x, init_P, current_time);
+    last_reset_time_ = current_time;
+    reset_tracker_ += 1.0;
+  }
+
   static MatrixXdr rotate_cov(const MatrixXdr& R, const MatrixXdr& cov) {
     return (R * cov) * R.transpose();
   }
@@ -381,6 +496,8 @@ class LocalizerService {
   double car_speed_ = 0.0;
   double last_reset_time_ = NAN;
   double first_valid_log_time_ = NAN;
+  double last_gps_msg_ = NAN;
+  int64_t unix_timestamp_millis_ = 0;
   double reset_tracker_ = 0.0;
 };
 

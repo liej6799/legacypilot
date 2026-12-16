@@ -146,6 +146,7 @@ struct CarStateMsg {
   double cruise_speed_ms = 0.0;
   bool panda_connected = false;
   bool can_valid = false;
+  bool can_timeout = true;
 };
 
 struct LeadData {
@@ -218,7 +219,9 @@ struct ControlsStateMsg {
   bool core_services_healthy = true;
   bool experimental_mode = false;
   bool force_decel = false;
+  bool panda_safety_mismatch = false;
   uint32_t active_events_mask = 0;
+  uint64_t can_error_counter = 0;
   double soft_disable_timer_s = 0.0;
   double v_cruise_kph = 255.0;  // V_CRUISE_UNSET
   double curvature = 0.0;
@@ -250,10 +253,36 @@ struct ImuSensorMsg {
   Vec3d gyro_bias_rad_s{};
   Vec3d accel_m_s2{};
   Vec3d mag_uT{};
+  double temp_c = 25.0;
   int64_t sensor_ts_ns = 0;
   int64_t mono_ts_ns = 0;
   bool has_gyro_uncal = false;
   bool has_mag = false;
+  bool has_temp = false;
+  bool valid = false;
+};
+
+struct GpsLocationMsg {
+  double latitude = 0.0;
+  double longitude = 0.0;
+  double altitude = 0.0;
+  std::array<double, 3> v_ned{0.0, 0.0, 0.0};
+  double bearing_deg = 0.0;
+  double accuracy = 100.0;
+  double vertical_accuracy = 100.0;
+  double speed_accuracy = 100.0;
+  double bearing_accuracy_deg = 180.0;
+  uint32_t flags = 0;
+  int64_t unix_timestamp_millis = 0;
+  bool valid = false;
+};
+
+struct PeripheralStateMsg {
+  uint8_t panda_type = 0;
+  uint32_t voltage_mv = 0;
+  uint32_t current_ma = 0;
+  uint16_t fan_speed_rpm = 0;
+  uint8_t usb_power_mode = 0;
   bool valid = false;
 };
 
@@ -506,6 +535,8 @@ struct ServiceBus {
   TopicChannel<LiveParametersMsg> live_parameters;
   TopicChannel<LiveTorqueParametersMsg> live_torque_parameters;
   TopicChannel<PandaStateMsg> panda_state;
+  TopicChannel<PeripheralStateMsg> peripheral_state;
+  TopicChannel<GpsLocationMsg> gps_location;
   TopicChannel<CanBatchMsg> can_rx;
   TopicChannel<CanBatchMsg> sendcan;
   TopicChannel<ManagerStateMsg> manager_state;
@@ -527,6 +558,8 @@ struct ServiceBus {
     live_parameters.wake_all();
     live_torque_parameters.wake_all();
     panda_state.wake_all();
+    peripheral_state.wake_all();
+    gps_location.wake_all();
     can_rx.wake_all();
     sendcan.wake_all();
     manager_state.wake_all();
@@ -549,6 +582,8 @@ struct ServiceHealthSnapshot {
   double longitudinal_plan_hz = 20.0;
   bool device_state_alive = true;
   bool imu_alive = true;
+  bool panda_alive = true;
+  bool can_rx_alive = true;
   bool intrinsic_calib_active = false;
 
   static ServiceHealthSnapshot capture(const ServiceBus& bus, bool intr_calib_active = false) noexcept {
@@ -567,6 +602,8 @@ struct ServiceHealthSnapshot {
     h.longitudinal_plan_hz = bus.longitudinal_plan.measured_hz();
     h.device_state_alive = bus.device_state.is_alive(3000);
     h.imu_alive = bus.imu_sensor.is_alive(1000);
+    h.panda_alive = bus.panda_state.is_alive(2000);
+    h.can_rx_alive = bus.can_rx.is_alive(1000);
     return h;
   }
 };

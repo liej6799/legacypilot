@@ -37,6 +37,7 @@ void SensorNdk::run_loop(const std::atomic<bool>& running,
   const ASensor* gyro_uncal = ASensorManager_getDefaultSensor(mgr, ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED);
   const ASensor* accel = ASensorManager_getDefaultSensor(mgr, ASENSOR_TYPE_ACCELEROMETER);
   const ASensor* mag = ASensorManager_getDefaultSensor(mgr, ASENSOR_TYPE_MAGNETIC_FIELD);
+  const ASensor* temp = ASensorManager_getDefaultSensor(mgr, ASENSOR_TYPE_AMBIENT_TEMPERATURE);
   constexpr int32_t kPeriodUs = 10000;  // 100 Hz
 
   if (gyro) {
@@ -55,8 +56,12 @@ void SensorNdk::run_loop(const std::atomic<bool>& running,
     ASensorEventQueue_enableSensor(queue, mag);
     ASensorEventQueue_setEventRate(queue, mag, 20000);  // 50 Hz magnetometer
   }
-  LP_SENS_LOGI("sensord NDK IMU started (gyro=%d uncal=%d accel=%d mag=%d @ 100Hz)",
-               gyro != nullptr, gyro_uncal != nullptr, accel != nullptr, mag != nullptr);
+  if (temp) {
+    ASensorEventQueue_enableSensor(queue, temp);
+    ASensorEventQueue_setEventRate(queue, temp, 200000);  // 5 Hz temperature
+  }
+  LP_SENS_LOGI("sensord NDK IMU started (gyro=%d uncal=%d accel=%d mag=%d temp=%d @ 100Hz)",
+               gyro != nullptr, gyro_uncal != nullptr, accel != nullptr, mag != nullptr, temp != nullptr);
 
   ImuSensorMsg msg{};
   ASensorEvent events[16];
@@ -95,6 +100,10 @@ void SensorNdk::run_loop(const std::atomic<bool>& running,
           msg.mag_uT = {{events[i].data[0], events[i].data[1], events[i].data[2]}};
           msg.has_mag = true;
           updated = true;
+        } else if (events[i].type == ASENSOR_TYPE_AMBIENT_TEMPERATURE) {
+          msg.temp_c = events[i].temperature;
+          msg.has_temp = true;
+          updated = true;
         }
       }
     }
@@ -114,6 +123,7 @@ void SensorNdk::run_loop(const std::atomic<bool>& running,
   if (gyro_uncal) ASensorEventQueue_disableSensor(queue, gyro_uncal);
   if (accel) ASensorEventQueue_disableSensor(queue, accel);
   if (mag) ASensorEventQueue_disableSensor(queue, mag);
+  if (temp) ASensorEventQueue_disableSensor(queue, temp);
   ASensorManager_destroyEventQueue(mgr, queue);
   LP_SENS_LOGI("sensord NDK IMU stopped cleanly");
 }

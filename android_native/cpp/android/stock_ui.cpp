@@ -785,11 +785,12 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
                   controls.safety_mode_name.c_str(),
                   controls_state_name(controls.state),
                   controls.core_services_healthy ? "OK" : controls.fault_summary.c_str());
-    char panda_v[160];
+    char panda_v[192];
     if (panda_state.connected) {
-      std::snprintf(panda_v, sizeof(panda_v), "%s | %.2fV | IGN:%s | RX:%.0f/s (%llu)",
+      std::snprintf(panda_v, sizeof(panda_v), "%s | %.2fV | SAF:%u | IGN:%s | RX:%.0f/s (%llu)",
                     panda_state.panda_type_str.c_str(),
                     static_cast<double>(panda_state.voltage_mv) / 1000.0,
+                    static_cast<unsigned>(panda_state.safety_model),
                     (panda_state.ignition_line || panda_state.ignition_can) ? "ON" : "OFF",
                     panda_state.rx_fps,
                     static_cast<unsigned long long>(panda_state.total_rx_frames));

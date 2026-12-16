@@ -347,10 +347,23 @@ class DrivingPlanner {
           linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.a_solution.data(), LongitudinalMpc::kN + 1);
     }
     for (int i = 0; i < kControlN; ++i) {
-      lon_out.speeds[i] = static_cast<float>(v_desired_trajectory_full_[i]);
-      lon_out.accels[i] = static_cast<float>(a_desired_trajectory_full_[i]);
-      lon_out.jerks[i] = static_cast<float>(
-          linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.j_solution.data(), LongitudinalMpc::kN));
+      v_desired_trajectory_[i] = v_desired_trajectory_full_[i];
+      a_desired_trajectory_[i] = a_desired_trajectory_full_[i];
+      j_desired_trajectory_[i] =
+          linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.j_solution.data(), LongitudinalMpc::kN);
+      lon_out.speeds[i] = static_cast<float>(v_desired_trajectory_[i]);
+      lon_out.accels[i] = static_cast<float>(a_desired_trajectory_[i]);
+      lon_out.jerks[i] = static_cast<float>(j_desired_trajectory_[i]);
+    }
+    for (int i = 0; i < kTrajectorySize; ++i) {
+      path_xyz_[i] = {static_cast<double>(md.out.path.x[i]),
+                      static_cast<double>(md.out.path.y[i]),
+                      static_cast<double>(md.out.path.z[i])};
+      velocity_xyz_[i] = {static_cast<double>(md.out.velocity.x[i]),
+                          static_cast<double>(md.out.velocity.y[i]),
+                          static_cast<double>(md.out.velocity.z[i])};
+      plan_yaw_[i] = static_cast<double>(md.out.orientation.z[i]);
+      plan_yaw_rate_[i] = static_cast<double>(md.out.orientation_rate.z[i]);
     }
 
     const double a_prev = a_desired_;
@@ -437,6 +450,13 @@ class DrivingPlanner {
   FirstOrderFilter v_desired_filter_;
   double a_desired_ = 0.0;
   std::array<double, kTrajectorySize> v_plan_{};
+  std::array<std::array<double, 3>, kTrajectorySize> path_xyz_{};
+  std::array<std::array<double, 3>, kTrajectorySize> velocity_xyz_{};
+  std::array<double, kTrajectorySize> plan_yaw_{};
+  std::array<double, kTrajectorySize> plan_yaw_rate_{};
+  std::array<double, kControlN> v_desired_trajectory_{};
+  std::array<double, kControlN> a_desired_trajectory_{};
+  std::array<double, kControlN> j_desired_trajectory_{};
   std::array<double, kTrajectorySize> v_desired_trajectory_full_{};
   std::array<double, kTrajectorySize> a_desired_trajectory_full_{};
 #ifdef LP_USE_ACADOS_MPC

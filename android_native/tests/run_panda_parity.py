@@ -80,6 +80,7 @@ CPP_HARNESS = r"""
 #include <string>
 #include <vector>
 
+#include "controls_service.hpp"
 #include "panda_service.hpp"
 
 using namespace lp;
@@ -296,6 +297,78 @@ int main() {
       std::cout << "DAEMON_OK " << ps1.uptime << " " << ps1.voltage_mv << " "
                 << ps1.current_ma << " " << ps1.can_health[0].total_rx_cnt << " "
                 << ps1.can_health[0].can_speed << " " << total_rx << "\n";
+
+      // 3) Verify CanMonitor, peripheral_state, peripheral_control, safety_setter, PigeonUbx, up_to_date
+      auto periph = daemon.build_peripheral_state(ps1);
+      assert(periph.valid && periph.voltage_mv == 12450);
+      daemon.peripheral_control_tick(/*charging_disabled=*/true, 50, 700, true, false);
+      bool saw_client = false;
+      for (const auto& c : mock_ptr->ctrl_writes) {
+        if (c.req == 0xe6 && c.p1 == static_cast<uint16_t>(UsbPowerMode::Client)) saw_client = true;
+      }
+      assert(saw_client);
+      SafetyConfig scfg{SafetyMode::NoOutput, 0, 0};
+      assert(!daemon.apply_safety_config(scfg, /*fw_done=*/false, /*ctrl_ready=*/false, false));
+      assert(daemon.apply_safety_config(scfg, /*fw_done=*/true, /*ctrl_ready=*/true, false));
+
+      // Pigeon UBX checksum check
+      const uint8_t ubx_payload[4] = {0x06, 0x00, 0x00, 0x00};
+      auto ubx = PigeonUbx::add_ubx_checksum(ubx_payload, 4);
+      assert(ubx.size() == 8 && ubx[0] == 0xB5 && ubx[1] == 0x62 && ubx[6] == 0x06 && ubx[7] == 0x18);
+
+      // 4) Verify ControlsManager + Panda safety flags + CAN Error / CAN Bus Disconnected UI alerts!
+      ControlsManager cm;
+      CarStateMsg cs{};
+      cs.panda_connected = true;
+      cs.can_valid = false;
+      cs.can_timeout = true;
+      LiveCalibrationMsg cal{};
+      cal.valid = true;
+      cal.snap.status = LiveCalibrator::Status::Uncalibrated;
+      cal.snap.cal_perc = 0;
+      DeviceStateMsg dev_st{};
+      LateralPlanMsg lat{};
+      LongitudinalPlanMsg lon{};
+      ManagerStateMsg mgr{};
+      PandaStateMsg ps_ok = ps1;
+      ps_ok.safety_model = static_cast<uint8_t>(SafetyMode::NoOutput);
+
+      // First tick: calibrationIncomplete shows immediately (CAN creation_delay = 1.0 s = 100 ticks)
+      auto c0 = cm.step(cs, cal, dev_st, lat, lon, mgr, true, false, true, ServiceHealthSnapshot{}, &ps_ok);
+      assert(c0.alert_text1 == "Calibration in Progress: 0%");
+
+      // After 105 ticks (1.05 s) with no car connected: CAN Error MUST override Calibration!
+      ControlsStateMsg c_can{};
+      for (int i = 0; i < 105; ++i) {
+        c_can = cm.step(cs, cal, dev_st, lat, lon, mgr, true, false, true, ServiceHealthSnapshot{}, &ps_ok);
+      }
+      assert(c_can.alert_text1 == "CAN Error: Check Connections");
+      assert(!c_can.engageable && !c_can.controls_allowed);
+      assert((c_can.active_events_mask & ctrl_ev::kCanBusMissing) != 0);
+
+      // Safety mismatch check: if Panda reports wrong safety_model (e.g. TOYOTA=2 while blank NO_OUTPUT expected)
+      PandaStateMsg ps_bad = ps_ok;
+      ps_bad.safety_model = 2;  // TOYOTA mismatch!
+      auto c_mis = cm.step(cs, cal, dev_st, lat, lon, mgr, true, false, true, ServiceHealthSnapshot{}, &ps_bad);
+      assert(c_mis.panda_safety_mismatch);
+      assert((c_mis.active_events_mask & ctrl_ev::kControlsMismatch) != 0);
+      assert(c_mis.alert_status == AlertStatus::Critical && c_mis.alert_text2 == "Controls Mismatch");
+
+      // Relay malfunction fault bit (bit 0) -> CRITICAL Harness Malfunction
+      PandaStateMsg ps_rel = ps_ok;
+      ps_rel.faults_mask = 1u;
+      auto c_rel = cm.step(cs, cal, dev_st, lat, lon, mgr, true, false, true, ServiceHealthSnapshot{}, &ps_rel);
+      assert((c_rel.active_events_mask & ctrl_ev::kRelayMalfunction) != 0);
+      assert(c_rel.alert_status == AlertStatus::Critical && c_rel.alert_text2 == "Harness Malfunction");
+
+      // USB comms error -> USB Error alert
+      PandaStateMsg ps_usb = ps_ok;
+      ps_usb.valid = false;
+      auto c_usb = cm.step(cs, cal, dev_st, lat, lon, mgr, true, false, true, ServiceHealthSnapshot{}, &ps_usb);
+      assert((c_usb.active_events_mask & ctrl_ev::kUsbError) != 0);
+      assert(c_usb.alert_text1 == "USB Error: Reboot Your Device");
+
+      std::cout << "SAFETY_CAN_ALERT_OK\n";
     }
   }
   return 0;
@@ -421,11 +494,16 @@ def main():
     assert int(dline[5]) == 500
     assert int(dline[6]) == 40
 
+    sline = proc.stdout.readline().strip()
+    assert sline == "SAFETY_CAN_ALERT_OK", f"Unexpected: {sline}"
+
     proc.stdin.close()
     rc = proc.wait()
     assert rc == 0
     print("  health_t(64B) + can_health_t(64B) + SILENT->NO_OUTPUT + power_save + heartbeat + stale/fail-closed TX -> PASS")
-    print("\nALL PANDA / BOARDD USB PROTOCOL & DAEMON PARITY SUITES PASSED BIT-EXACTLY!")
+    print("=== SUITE 3: ControlsManager Panda Safety Flags, CAN Error Alert Priority & boardd Helpers ===")
+    print("  CAN Error overrides Calibration @ 1.0s, safetyModel mismatch -> CRITICAL, relayMalfunction -> CRITICAL, usbError -> PASS")
+    print("\nALL 3 PANDA / BOARDD / CAN-SAFETY PARITY SUITES PASSED BIT-EXACTLY!")
 
 
 if __name__ == "__main__":

@@ -263,9 +263,10 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     bus_.panda_state.publish(ps);
     CarStateMsg cs{};
     bus_.car_state.latest(cs);
-    if (cs.panda_connected || cs.can_valid) {
+    if (cs.panda_connected || cs.can_valid || !cs.can_timeout) {
       cs.panda_connected = false;
       cs.can_valid = false;
+      cs.can_timeout = true;
       bus_.car_state.publish(cs);
     }
   };
@@ -336,13 +337,11 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     }
 
     // 1) 100 Hz CAN RX polling (exact stock boardd.cc::can_recv_thread RateKeeper @ 100 Hz;
-    //    Panda EP 0x81 returns 0-byte ZLP immediately when idle, so pace the loop to 10 ms!)
+    //    always publish can_rx at 100 Hz even when empty, and pace to 10 ms so idle ZLP never spins CPU!)
     const auto t_tick0 = std::chrono::steady_clock::now();
     CanBatchMsg rx_batch{};
-    const bool rx_ok = daemon->poll_can_rx(rx_batch);
-    if (!rx_batch.frames.empty() || !rx_ok) {
-      bus_.can_rx.publish(rx_batch);
-    }
+    (void)daemon->poll_can_rx(rx_batch);
+    bus_.can_rx.publish(rx_batch);
 
     // 2) Drain outbound sendcan (fail-closed allow_tx=false while blank vehicle NO_OUTPUT)
     CanBatchMsg tx_batch{};
@@ -352,30 +351,39 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       daemon->send_can_batch(tx_batch, /*allow_tx=*/false);
     }
 
-    // 3) 2 Hz Panda health + CAN health + heartbeat + NO_OUTPUT enforcement
+    // 3) 2 Hz Panda health + peripheralState + CAN health + heartbeat + NO_OUTPUT enforcement
     const int64_t now_ns = monotonic_time_ns();
     if (now_ns - last_state_ns >= 500'000'000LL) {
       ControlsStateMsg ctrl{};
       bus_.controls_state.latest(ctrl);
       const PandaStateMsg ps = daemon->poll_state_2hz(ctrl.enabled, /*force_no_output=*/true);
       bus_.panda_state.publish(ps);
+      bus_.peripheral_state.publish(daemon->build_peripheral_state(ps));
 
+      // Honest CAN liveness from CanMonitor (NOT Panda USB comms health!):
+      // When no car is connected (0 CAN frames for >= 500 ms), can_timeout=true and can_valid=false!
+      const bool can_timeout = daemon->can_monitor().is_can_timeout(now_ns);
+      const bool can_valid = daemon->can_monitor().is_can_valid(now_ns, ps);
       CarStateMsg cs{};
       bus_.car_state.latest(cs);
-      if (cs.panda_connected != ps.connected || cs.can_valid != ps.valid) {
+      if (cs.panda_connected != ps.connected ||
+          cs.can_valid != can_valid ||
+          cs.can_timeout != can_timeout) {
         cs.panda_connected = ps.connected;
-        cs.can_valid = ps.valid;
+        cs.can_valid = can_valid;
+        cs.can_timeout = can_timeout;
         bus_.car_state.publish(cs);
       }
 
       if (now_ns - last_log_ns >= 2'000'000'000LL) {
-        LP_PIPE_LOGI("LP_PANDA health: type=%s V=%umV I=%umA ign=(line:%d,can:%d) safety=%u pwr_save=%d hb_lost=%d up=%us rx=%.1f/s(tot:%llu) err=%u",
+        LP_PIPE_LOGI("LP_PANDA health: type=%s V=%umV I=%umA ign=(line:%d,can:%d) safety=%u pwr_save=%d hb_lost=%d can=(valid:%d,tmo:%d) up=%us rx=%.1f/s(tot:%llu) err=%u",
                      ps.panda_type_str.c_str(),
                      ps.voltage_mv, ps.current_ma,
                      ps.ignition_line ? 1 : 0, ps.ignition_can ? 1 : 0,
                      static_cast<unsigned>(ps.safety_model),
                      ps.power_save_enabled ? 1 : 0,
                      ps.heartbeat_lost ? 1 : 0,
+                     can_valid ? 1 : 0, can_timeout ? 1 : 0,
                      ps.uptime,
                      ps.rx_fps,
                      static_cast<unsigned long long>(ps.total_rx_frames),
@@ -772,6 +780,7 @@ void NativePipeline::thread_locationd(ThreadContext& ctx) {
   uint64_t odom_seq = 0;
   uint64_t imu_seq = 0;
   uint64_t cal_seq = 0;
+  uint64_t gps_seq = 0;
 
   while (ctx.running()) {
     CameraOdometryMsg odom{};
@@ -783,6 +792,13 @@ void NativePipeline::thread_locationd(ThreadContext& ctx) {
     if (bus_.imu_sensor.latest(imu, &cur_imu_seq) && cur_imu_seq != imu_seq) {
       imu_seq = cur_imu_seq;
       localizer.handle_imu(now_s, imu);
+    }
+
+    GpsLocationMsg gps{};
+    uint64_t cur_gps_seq = 0;
+    if (bus_.gps_location.latest(gps, &cur_gps_seq) && cur_gps_seq != gps_seq) {
+      gps_seq = cur_gps_seq;
+      localizer.handle_gps(now_s, gps);
     }
 
     LiveCalibrationMsg cal{};
@@ -941,12 +957,18 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     LateralPlanMsg lat{};
     LongitudinalPlanMsg lon{};
     ManagerStateMsg mgr{};
+    PandaStateMsg ps{};
+    LiveLocationKalmanMsg loc{};
+    LiveParametersMsg lp_msg{};
     bus_.car_state.latest(cs);
     bus_.live_calibration.latest(cal);
     bus_.device_state.latest(dev);
     bus_.lateral_plan.latest(lat);
     bus_.longitudinal_plan.latest(lon);
     bus_.manager_state.latest(mgr);
+    const bool has_ps = bus_.panda_state.latest(ps);
+    const bool has_loc = bus_.live_location_kalman.latest(loc);
+    const bool has_lp = bus_.live_parameters.latest(lp_msg);
 
     const ServiceHealthSnapshot health = ServiceHealthSnapshot::capture(
         bus_, intrinsic_calib_active_.load(std::memory_order_acquire));
@@ -956,7 +978,10 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
         openpilot_enabled_.load(std::memory_order_relaxed),
         experimental_mode_.load(std::memory_order_relaxed),
         is_metric_.load(std::memory_order_relaxed),
-        health);
+        health,
+        has_ps ? &ps : nullptr,
+        has_loc ? &loc : nullptr,
+        has_lp ? &lp_msg : nullptr);
     bus_.controls_state.publish(out);
     ctx.heartbeat();
 

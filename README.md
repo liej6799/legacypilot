@@ -10,7 +10,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 
 [![LegacyPilot Bit-Perfect Port Map](android_native/docs/progress.svg)](android_native/BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **162** exact stock Ubuntu openpilot items (**162/162 · 100.0%** bit-exact: **58/58** macros & constants, **37/37** state variables, **67/67** functions & solvers) across **17** crucial driving services (**17/17** active, **17/17** at 100%). Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`), and optional external GNSS hardware (`ubloxd`/`laikad`) is deferred (`locationd` runs stock `input_fake_gps_observations`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
+<sub>* Tracks **163** exact stock Ubuntu openpilot items (**163/163 · 100.0%** bit-exact: **58/58** macros & constants, **37/37** state variables, **68/68** functions & solvers) across **17** crucial driving services (**17/17** active, **17/17** at 100%). Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
 
 ### Exact Audit vs. Stock Ubuntu OpenPilot
 
@@ -32,10 +32,10 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | [**`locationd`**](android_native/BIT_PERFECT_SPEC.md#locationd) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Real Rednose C++/Eigen 22-state `LiveKalman` ESKF + `LocalizerService` (`build_live_location`, `input_fake_gps_observations`) |
 | [**`paramsd`**](android_native/BIT_PERFECT_SPEC.md#paramsd) | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | Real Rednose C++/Eigen 9-state `CarKalman` EKF + `ParamsLearnerService` (`+1.50° → 1.4911°`) |
 | [**`torqued`**](android_native/BIT_PERFECT_SPEC.md#torqued) | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | `TorqueBuckets` + 3×3 TLS/SVD `TorqueEstimator` (`6.66e-15` vs `np.linalg.svd`) |
-| [**`pandad (boardd)`**](android_native/BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `5/5` | `10/10` | 🟢 **100%** | Native Android `usbdevfs` Panda USB daemon (`0/4375` CAN-FD wire diffs, `health_t` v14, live verified on `BLACK_PANDA` @ 100 Hz) |
+| [**`pandad (boardd)`**](android_native/BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | Native Android `usbdevfs` Panda daemon (`0/4375` CAN-FD diffs, `health_t` v14, `CanMonitor`, `safety_setter`, `peripheral_control`, `sync_time`, `PigeonUbx`; live `CAN Error` verified on `BLACK_PANDA`) |
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
-👉 **Complete symbol-by-symbol specification (all 162 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
+👉 **Complete symbol-by-symbol specification (all 163 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
 
 
 ## About

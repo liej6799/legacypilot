@@ -15,6 +15,8 @@ namespace lp {
 
 enum class SafetyMode : uint16_t {
   Silent = 0,
+  Elm327 = 3,
+  AllOutput = 17,
   NoOutput = 19,
   // Vehicle-specific safety modes intentionally left blank for now
 };

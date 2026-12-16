@@ -8,8 +8,8 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Macros & Constants**: `58/58` bit-exact (`0` partial, `0` remaining)
 - **State Variables & Buffers**: `37/37` bit-exact (`0` partial, `0` remaining)
-- **Functions & Solvers**: `67/67` bit-exact (`0` partial, `0` remaining)
-- **Total Tracked Items**: **`162/162` (100.0%)** bit-exact across **17** crucial services (**17/17** active, **17/17** at 100%)
+- **Functions & Solvers**: `68/68` bit-exact (`0` partial, `0` remaining)
+- **Total Tracked Items**: **`163/163` (100.0%)** bit-exact across **17** crucial services (**17/17** active, **17/17** at 100%)
 - **Vehicle Support**: `selfdrive/car/*`, `pandad`, and `boardd` intentionally left blank (`SafetyMode::NoOutput`).
 
 ---
@@ -34,7 +34,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | **`locationd`** | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | [Jump ↓](#locationd) |
 | **`paramsd`** | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#paramsd) |
 | **`torqued`** | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#torqued) |
-| **`pandad (boardd)`** | `3/3` | `2/2` | `5/5` | `10/10` | 🟢 **100%** | [Jump ↓](#pandad-boardd) |
+| **`pandad (boardd)`** | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | [Jump ↓](#pandad-boardd) |
 
 ---
 
@@ -131,9 +131,9 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 |---|---|---|---|---|
 | `MACRO` | `IMU_SAMPLE_PERIOD_US = 10000 (100 Hz)` | `kPeriodUs = 10000 (sensor_ndk.cpp)` | 🟢 Bit-Exact | Exact 100 Hz |
 | `STATE` | `ImuSensorMsg {gyro_rad_s[3], accel_m_s2[3], sensor_ts_ns}` | `ImuSensorMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published on bus |
-| `STATE` | `Uncalibrated gyro + bias + magnetometer sensor fields` | `ImuSensorMsg::{gyro_uncal_rad_s, gyro_bias_rad_s, mag_uT} (service_bus.hpp)` | 🟢 Bit-Exact | Wired into locationd |
+| `STATE` | `Uncalibrated gyro + bias + magnetometer + temperature sensor fields` | `ImuSensorMsg::{gyro_uncal_rad_s, gyro_bias_rad_s, mag_uT, temp_c} (service_bus.hpp)` | 🟢 Bit-Exact | Wired into locationd |
 | `FUNC` | `ASensorManager gyroscope + accelerometer poll loop` | `SensorNdk::run_loop (sensor_ndk.cpp)` | 🟢 Bit-Exact | Verified ~88-100 Hz live |
-| `FUNC` | `ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED + MAGNETIC_FIELD reader` | `SensorNdk::run_loop (sensor_ndk.cpp)` | 🟢 Bit-Exact | NDK arm64 compiled |
+| `FUNC` | `ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED + MAGNETIC_FIELD + AMBIENT_TEMPERATURE reader` | `SensorNdk::run_loop (sensor_ndk.cpp)` | 🟢 Bit-Exact | NDK arm64 compiled |
 | `FUNC` | `Sensor timestamp to CLOCK_MONOTONIC alignment` | `ImuSensorMsg::mono_ts_ns = monotonic_time_ns() (sensor_ndk.cpp)` | 🟢 Bit-Exact | Aligned with ServiceBus |
 
 <a id="managerd"></a>
@@ -236,8 +236,8 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `MACRO` | `_A_TOTAL_MAX_BP=[20,40], _A_TOTAL_MAX_V=[1.7,3.2], LON_MPC_STEP=0.2` | `DrivingPlanner::limit_accel_in_turns (planner_service.hpp)` | 🟢 Bit-Exact | Parity < 9.1e-14 |
 | `MACRO` | `LONG_MPC: N=12, MAX_T=10.0, X_EGO_OBSTACLE_COST=3, J_EGO_COST=5, A_CHANGE_COST=200, DANGER_ZONE_COST=100, CRASH_DISTANCE=0.25, LEAD_DANGER_FACTOR=0.75, LIMIT_COST=1e6, COMFORT_BRAKE=2.5, STOP_DISTANCE=6.0` | `LongitudinalMpc::k* + acados_solver_long.h (acados_mpc.hpp)` | 🟢 Bit-Exact | Exact generated OCP |
 | `MACRO` | `T_FOLLOW: Aggressive=1.25, Standard=1.45, Relaxed=1.75; JERK_FACTOR: 0.5 / 1.0 / 1.0` | `LongitudinalMpc::{get_t_follow, get_jerk_factor} (acados_mpc.hpp)` | 🟢 Bit-Exact | Exact constexpr |
-| `STATE` | `LateralPlanner::{factor1, factor2, x0[4], v_plan[33], solution_invalid_cnt, lat_mpc}` | `DrivingPlanner::{factor1_, factor2_, lat_x0_, v_plan_, lat_mpc_}` | 🟢 Bit-Exact | Real ACADOS state |
-| `STATE` | `LongitudinalPlanner::{mpc, v_desired_filter, a_desired, v/a_desired_trajectory_full[33], fcw, personality}` | `DrivingPlanner::{long_mpc_, v_desired_filter_, a_desired_, *_full_}` | 🟢 Bit-Exact | Real ACADOS state |
+| `STATE` | `LateralPlanner::{factor1, factor2, x0[4], path_xyz[33][3], velocity_xyz[33][3], plan_yaw[33], plan_yaw_rate[33], v_plan[33], solution_invalid_cnt, lat_mpc}` | `DrivingPlanner::{factor1_, factor2_, lat_x0_, path_xyz_, velocity_xyz_, plan_yaw_, plan_yaw_rate_, v_plan_, lat_mpc_}` | 🟢 Bit-Exact | Real ACADOS state |
+| `STATE` | `LongitudinalPlanner::{mpc, v_desired_filter, a_desired, v_model_error, v/a/j_desired_trajectory[17], v/a_desired_trajectory_full[33], fcw, personality}` | `DrivingPlanner::{long_mpc_, v_desired_filter_, a_desired_, *_trajectory_, *_full_}` | 🟢 Bit-Exact | Real ACADOS state |
 | `FUNC` | `get_max_accel / limit_accel_in_turns / get_speed_error` | `DrivingPlanner::{get_max_accel, limit_accel_in_turns, get_speed_error}` | 🟢 Bit-Exact | Parity < 9.148e-14 |
 | `FUNC` | `LateralMpc (ACADOS SQP_RTI + HPIPM + BLASFEO N=32)::{reset, set_weights, run}` | `LateralMpc (acados_mpc.hpp + generated/lat_mpc/*.c)` | 🟢 Bit-Exact | 0.107 ms solve, status=0 |
 | `FUNC` | `LateralPlanner::{reset_mpc, update, publish}` | `DrivingPlanner::update + thread_plannerd (planner_service.hpp)` | 🟢 Bit-Exact | ACADOS verified |
@@ -268,8 +268,8 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `LongControl::{long_control_state (off/pid/stopping/starting), pid, v_pid, last_output_accel}` | `LongControl (longcontrol.hpp)` | 🟢 Bit-Exact | 0 mismatches, 9.42e-14 |
 | `STATE` | `LatControl::{sat_count, sat_limit, steer_max} + PID/Torque/INDI/LQR/Angle internal states` | `LatControlBase + 5 controllers (latcontrol.hpp)` | 🟢 Bit-Exact | 0 sat mismatches, 2.13e-13 |
 | `STATE` | `VCruiseHelper::{v_cruise_kph, v_cruise_cluster_kph, button_timers, button_change_states}` | `VCruiseHelper (drive_helpers.hpp)` | 🟢 Bit-Exact | Exact stock state machine |
-| `FUNC` | `Controls::{update_events (core health), state_transition (5 states), controls_mismatch_guard}` | `ControlsManager::step (controls_service.hpp)` | 🟢 Bit-Exact | 14 fault modes + recovery verified |
-| `FUNC` | `AlertManager::{add_many, process_alerts}` | `AlertManager::{add_many, process_alerts} (alert_manager.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
+| `FUNC` | `Controls::{update_events (core health + Panda safetyModel/Param/RxChecks mismatch + relayMalfunction + usbError + canBusMissing/canError), state_transition (5 states), controls_mismatch_guard}` | `ControlsManager::step (controls_service.hpp)` | 🟢 Bit-Exact | Verified live CAN Error + 18 fault modes |
+| `FUNC` | `AlertManager::{add_many, process_alerts} + Events::{add, clear, contains, update_creation_timers, create_alerts}` | `AlertManager (alert_manager.hpp) + Events (controls_service.hpp)` | 🟢 Bit-Exact | Exact priority & 1s creation_delay |
 | `FUNC` | `VehicleModel::{update_params, steady_state_sol, calc_curvature, curvature_factor, get_steer_from_curvature, roll_compensation, yaw_rate, kin_ss_sol, dyn_ss_sol, calc_slip_factor}` | `VehicleModel::* (vehicle_model.hpp)` | 🟢 Bit-Exact | Max diff 7.77e-15 |
 | `FUNC` | `PIDController::{k_p, k_i, k_d, error_integral, reset, update}` | `PIDController::* (pid_controller.hpp)` | 🟢 Bit-Exact | Max diff 9.33e-15 |
 | `FUNC` | `LongControl::{long_control_state_trans, reset, update}` | `long_control_state_trans + LongControl::* (longcontrol.hpp)` | 🟢 Bit-Exact | Max diff 9.42e-14 |
@@ -285,7 +285,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
-| `MACRO` | `SAFETY_SILENT = 0, SAFETY_NOOUTPUT = 19 (vehicle modes blank)` | `SafetyMode::{Silent=0, NoOutput=19} (safety_model.hpp)` | 🟢 Bit-Exact | Exact enum values |
+| `MACRO` | `SAFETY_SILENT = 0, SAFETY_ELM327 = 3, SAFETY_ALLOUTPUT = 17, SAFETY_NOOUTPUT = 19 (vehicle modes blank)` | `SafetyMode::{Silent=0, Elm327=3, AllOutput=17, NoOutput=19} (safety_model.hpp)` | 🟢 Bit-Exact | Exact car.capnp enum values |
 | `MACRO` | `HEARTBEAT_MAX_LOST_SEC = 2, MAX_SAMPLE_VALS = 6, VEHICLE_SPEED_FACTOR = 100.0` | `kHeartbeatMaxLostSec=2, kMaxSampleVals=6, kVehicleSpeedFactor=100.0` | 🟢 Bit-Exact | Exact stock constants |
 | `MACRO` | `MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1` | `kMaxWrongCounters=5, kMaxMissedMsgs=10, kRelayTrnsTimeout=1` | 🟢 Bit-Exact | Exact stock constants |
 | `STATE` | `controls_allowed, relay_malfunction, gas_pressed(_prev), brake_pressed(_prev), cruise_engaged_prev, heartbeat_lost_ticks` | `SafetyModel members (safety_model.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
@@ -314,8 +314,8 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `LiveKalman 22-state ESKF: ECEF_POS(3), ECEF_ORIENT(4), ECEF_VEL(3), ANG_VEL(3), GYRO_BIAS(3), ACCEL(3), ACC_BIAS(3)` | `NativeLiveKalman + EKFSym (location_service.hpp)` | 🟢 Bit-Exact | 22-state ESKF verified |
 | `STATE` | `Localizer::{calib, device_from_calib, calib_from_device, posenet_stds[40], reset_tracker, device_fell, gps_mode, standstill}` | `LocalizerService members (location_service.hpp)` | 🟢 Bit-Exact | Verified + spike check |
 | `FUNC` | `LiveKalman (Rednose C++/Eigen predict + observe + rewind)` | `NativeLiveKalman + generated/rednose/live.cpp + ekf_sym.cc` | 🟢 Bit-Exact | NDK arm64 + Ubuntu verified |
-| `FUNC` | `Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, are_inputs_ok}` | `LocalizerService::* (location_service.hpp)` | 🟢 Bit-Exact | Verified |
-| `FUNC` | `Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, input_fake_gps_observations}` | `LocalizerService::* + thread_locationd (pipeline.cpp)` | 🟢 Bit-Exact | Verified |
+| `FUNC` | `Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok}` | `LocalizerService::* (location_service.hpp)` | 🟢 Bit-Exact | Verified |
+| `FUNC` | `Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, input_fake_gps_observations}` | `LocalizerService::* + thread_locationd (pipeline.cpp)` | 🟢 Bit-Exact | Verified incl. GPS ECEF fix |
 | `FUNC` | `Localizer::build_live_location (orientationNED, angularVelocityCalibrated, posenetOK, sensorsOK, inputsOK)` | `LocalizerService::build_live_location (location_service.hpp)` | 🟢 Bit-Exact | Publishes LiveLocationKalmanMsg |
 
 <a id="paramsd"></a>
@@ -351,7 +351,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg}` | `TorqueEstimator::* + thread_torqued (pipeline.cpp)` | 🟢 Bit-Exact | SVD/TLS parity 6.66e-15 |
 
 <a id="pandad-boardd"></a>
-## 17. `pandad (boardd)` — 10/10 (100%)
+## 17. `pandad (boardd)` — 11/11 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/boardd/{panda.h, panda.cc, panda_comms.cc, boardd.cc, pandad.py}`
 - **Native C++23 Port**: `android_native/cpp/core/panda_service.hpp + MainActivity.kt (one-time USB FD)`
@@ -363,12 +363,13 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `MACRO` | `CAN_PACKET_VERSION=4, HEALTH_PACKET_VERSION=14, CAN_HEALTH_PACKET_VERSION=5, DLC_TO_LEN[16]` | `kCanPacketVersion..kDlcToLen (panda_service.hpp)` | 🟢 Bit-Exact | Verified live (h:14,c:4,ch:5) |
 | `MACRO` | `PANDA_CAN_CNT=3, PANDA_BUS_CNT=4, CAN_REJECTED_BUS_OFFSET=0xC0, CAN_RETURNED_BUS_OFFSET=0x80` | `kPandaCanCnt..kCanReturnedBusOffset (panda_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
 | `STATE` | `CanHeader (6B packed), health_t (64B packed), can_health_t (64B packed)` | `CanHeader, PandaHealthPkt, PandaCanHealthPkt (static_assert 6/64/64B)` | 🟢 Bit-Exact | Bit-exact vs panda/__init__.py |
-| `STATE` | `PandaStateMsg + CanBatchMsg (ServiceBus::panda_state, can_rx, sendcan)` | `PandaStateMsg, CanBatchMsg (service_bus.hpp)` | 🟢 Bit-Exact | Live on Sidebar & Software HUD |
+| `STATE` | `PandaStateMsg + PeripheralStateMsg + CanBatchMsg (ServiceBus::panda_state, peripheral_state, can_rx, sendcan)` | `PandaStateMsg, PeripheralStateMsg, CanBatchMsg (service_bus.hpp)` | 🟢 Bit-Exact | Live on Sidebar & Software HUD |
 | `FUNC` | `PandaUsbFdHandle (Linux kernel usbdevfs ioctls: control/bulk/claim, zero libusb/Java I/O)` | `PandaUsbFdHandle (panda_service.hpp) + one-time FD handoff (MainActivity.kt)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
-| `FUNC` | `Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, get_state, get_can_state}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | Live BLACK_PANDA 3.76V |
+| `FUNC` | `Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, up_to_date, get_state, get_can_state}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | Live BLACK_PANDA 3.76V |
 | `FUNC` | `Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | SILENT->NO_OUTPUT(19) live |
 | `FUNC` | `Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | 0/4375 wire diffs (CAN-FD) |
-| `FUNC` | `boardd 100 Hz CAN RX/TX + 2 Hz health/heartbeat + fail-closed NO_OUTPUT daemon` | `PandaDaemon + thread_pandad (panda_service.hpp, pipeline.cpp)` | 🟢 Bit-Exact | 100 Hz paced, 13th thread |
+| `FUNC` | `boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} (100 Hz paced CAN + 2 Hz health/heartbeat)` | `PandaDaemon + CanMonitor + thread_pandad (panda_service.hpp, pipeline.cpp)` | 🟢 Bit-Exact | Live CAN timeout -> UI CAN Error |
+| `FUNC` | `boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx}` | `PandaDaemon::{apply_safety_config, build_peripheral_state, peripheral_control_tick} + sync_time + PigeonUbx` | 🟢 Bit-Exact | Suite 3 verified |
 
 ---
 

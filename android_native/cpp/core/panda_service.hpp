@@ -24,6 +24,7 @@
 
 #include "safety_model.hpp"
 #include "service_bus.hpp"
+#include "thermal_service.hpp"
 
 namespace lp {
 
@@ -568,6 +569,30 @@ class PandaDevice {
     return std::nullopt;
   }
 
+  // Exact stock panda.cc:173 up_to_date() signature comparison against expected 128B signature
+  bool up_to_date(const std::vector<uint8_t>& expected_sig) const noexcept {
+    return fw_signature_.size() == 128 &&
+           expected_sig.size() == 128 &&
+           std::memcmp(fw_signature_.data(), expected_sig.data(), 128) == 0;
+  }
+
+  bool is_internal() const noexcept {
+    return hw_type_ == PandaType::Uno ||
+           hw_type_ == PandaType::Dos ||
+           hw_type_ == PandaType::Tres;
+  }
+
+  // Raw control/bulk pass-through for Pigeon GPS serial (stock QCOM panda.cc:344-354)
+  int raw_control_write(uint8_t req, uint16_t p1, uint16_t p2) {
+    return handle_ ? handle_->control_write(req, p1, p2) : -ENODEV;
+  }
+  int raw_control_read(uint8_t req, uint16_t p1, uint16_t p2, uint8_t* data, uint16_t len) {
+    return handle_ ? handle_->control_read(req, p1, p2, data, len) : -ENODEV;
+  }
+  int raw_bulk_write(uint8_t ep, uint8_t* data, int len) {
+    return handle_ ? handle_->bulk_write(ep, data, len) : 0;
+  }
+
   std::optional<std::string> get_serial() {
     if (!handle_) return std::nullopt;
     uint8_t buf[17] = {0};
@@ -753,20 +778,155 @@ class PandaDevice {
 };
 
 // ---------------------------------------------------------------------------
+// Stock boardd.cc & pandad.py multi-panda helpers:
+//  - check_all_connected()
+//  - panda_sort_cmp() (internal first -> hw_type -> serial)
+//  - sync_time() (TO_PANDA / FROM_PANDA UTC RTC sync, abs(dt) > 1.1 s)
+//  - CanMonitor (tracks CAN RX freshness, timeout >= 500 ms, bus_off/error)
+//  - PigeonUbx (stock selfdrive/boardd/pigeon.cc UBX framing over Panda serial)
+// ---------------------------------------------------------------------------
+inline bool check_all_connected(const std::vector<PandaDevice*>& pandas) noexcept {
+  for (const auto* p : pandas) {
+    if (!p || !p->connected()) return false;
+  }
+  return true;
+}
+
+inline bool panda_sort_cmp(const PandaDevice* a, const PandaDevice* b) noexcept {
+  if (!a || !b) return a != nullptr;
+  if (a->is_internal() != b->is_internal()) return a->is_internal();
+  if (a->hw_type() != b->hw_type()) {
+    return static_cast<uint8_t>(a->hw_type()) < static_cast<uint8_t>(b->hw_type());
+  }
+  return a->hw_serial() < b->hw_serial();
+}
+
+enum class SyncTimeDir { ToPanda, FromPanda };
+
+inline bool sync_time(PandaDevice& panda, SyncTimeDir dir, const struct tm& sys_time_utc) {
+  if (!panda.has_rtc()) return false;
+  auto rtc_opt = panda.get_rtc();
+  if (!rtc_opt) return false;
+  struct tm sys_copy = sys_time_utc;
+  struct tm rtc_copy = *rtc_opt;
+  const bool sys_valid = (sys_copy.tm_year + 1900) >= 2020;
+  if (dir == SyncTimeDir::ToPanda && sys_valid) {
+    const double dt = std::difftime(std::mktime(&rtc_copy), std::mktime(&sys_copy));
+    if (std::abs(dt) > 1.1) {
+      panda.set_rtc(sys_time_utc);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Honest CAN bus liveness monitor (drives CarState::can_valid & can_timeout)
+class CanMonitor {
+ public:
+  static constexpr int64_t kCanTimeoutNs = 500'000'000LL;  // 500 ms without CAN frames = CAN timeout
+
+  void reset() noexcept {
+    last_frame_ns_ = 0;
+    ever_received_ = false;
+    consecutive_errors_ = 0;
+  }
+
+  void update_rx(int64_t now_ns, size_t frame_count, bool checksum_ok) noexcept {
+    if (!checksum_ok) {
+      ++consecutive_errors_;
+    } else if (frame_count > 0) {
+      last_frame_ns_ = now_ns;
+      ever_received_ = true;
+      consecutive_errors_ = 0;
+    }
+  }
+
+  bool is_can_timeout(int64_t now_ns) const noexcept {
+    if (!ever_received_) return true;
+    return (now_ns - last_frame_ns_) >= kCanTimeoutNs;
+  }
+
+  bool is_can_valid(int64_t now_ns, const PandaStateMsg& ps) const noexcept {
+    if (!ps.connected || !ps.valid || ps.bootstub) return false;
+    if (is_can_timeout(now_ns)) return false;
+    if (consecutive_errors_ >= 5) return false;
+    for (const auto& ch : ps.can_health) {
+      if (ch.bus_off) return false;
+    }
+    return true;
+  }
+
+ private:
+  int64_t last_frame_ns_ = 0;
+  bool ever_received_ = false;
+  uint32_t consecutive_errors_ = 0;
+};
+
+// Stock selfdrive/boardd/pigeon.cc UBX framing & Panda serial GPS helper
+class PigeonUbx {
+ public:
+  static std::vector<uint8_t> add_ubx_checksum(const uint8_t* payload, size_t len) {
+    std::vector<uint8_t> out;
+    out.reserve(len + 4);
+    out.push_back(0xB5);
+    out.push_back(0x62);
+    uint8_t ck_a = 0, ck_b = 0;
+    for (size_t i = 0; i < len; ++i) {
+      out.push_back(payload[i]);
+      ck_a = static_cast<uint8_t>(ck_a + payload[i]);
+      ck_b = static_cast<uint8_t>(ck_b + ck_a);
+    }
+    out.push_back(ck_a);
+    out.push_back(ck_b);
+    return out;
+  }
+
+  static void set_power(PandaDevice& panda, bool power) {
+    panda.raw_control_write(0xd9, power ? 1U : 0U, 0U);
+  }
+
+  static void set_baud(PandaDevice& panda, int baud) {
+    panda.raw_control_write(0xe2, 1U, static_cast<uint16_t>(baud / 300));
+  }
+
+  static std::string receive_serial(PandaDevice& panda) {
+    uint8_t buf[64] = {0};
+    int n = panda.raw_control_read(0xe0, 1U, 0U, buf, sizeof(buf));
+    if (n <= 0) return {};
+    return std::string(reinterpret_cast<const char*>(buf), static_cast<size_t>(n));
+  }
+};
+
+struct SafetyConfig {
+  SafetyMode safety_model = SafetyMode::NoOutput;
+  uint16_t safety_param = 0;
+  uint16_t alternative_experience = 0;
+};
+
+// ---------------------------------------------------------------------------
 // Exact C++23 port of stock selfdrive/boardd/boardd.cc daemon state machine:
-//  - 2 Hz health + can_health + heartbeat (0xf3) + power-saving + safety_model
+//  - 2 Hz health + can_health + peripheralState + heartbeat (0xf3) + power-saving
 //  - 100 Hz CAN RX polling (EP 0x81) & TX flushing (EP 0x03, stale >1s drop)
+//  - safety_setter_tick() (ELM327 -> ObdMultiplexing -> CarParams SafetyConfig)
+//  - peripheral_control_tick() (IR PWM filter, fan speed, USB CDP/CLIENT, RTC sync)
 //  - Blank-vehicle fail-closed enforcement: keeps Panda in SafetyMode::NoOutput
 //    unless a vehicle safety config explicitly overrides it.
 // ---------------------------------------------------------------------------
 class PandaDaemon {
  public:
-  explicit PandaDaemon(std::unique_ptr<PandaDevice> panda) : panda_(std::move(panda)) {}
+  static constexpr float kMaxIrPower = 0.5f;
+  static constexpr float kMinIrPower = 0.0f;
+  static constexpr int kCutoffIl = 400;
+  static constexpr int kSaturateIl = 1000;
+
+  explicit PandaDaemon(std::unique_ptr<PandaDevice> panda)
+      : panda_(std::move(panda)), integ_lines_filter_(0.0, 30.0, 0.05) {}
 
   bool connected() const noexcept { return panda_ && panda_->connected(); }
   bool comms_healthy() const noexcept { return panda_ && panda_->comms_healthy(); }
   PandaDevice* device() noexcept { return panda_.get(); }
   const PandaDevice* device() const noexcept { return panda_.get(); }
+  const CanMonitor& can_monitor() const noexcept { return can_mon_; }
 
   // 100 Hz CAN RX tick (stock boardd.cc::can_recv_thread)
   bool poll_can_rx(CanBatchMsg& out_batch) {
@@ -774,6 +934,7 @@ class PandaDaemon {
     out_batch.mono_time_ns = monotonic_time_ns();
     if (!connected() || panda_->is_bootstub()) {
       out_batch.valid = false;
+      can_mon_.update_rx(out_batch.mono_time_ns, 0, false);
       return false;
     }
 
@@ -782,6 +943,7 @@ class PandaDaemon {
     if (!ok) {
       ++checksum_errors_;
     }
+    can_mon_.update_rx(out_batch.mono_time_ns, rx_scratch_.size(), ok);
     out_batch.valid = ok && panda_->comms_healthy();
     out_batch.frames.reserve(rx_scratch_.size());
     for (const auto& f : rx_scratch_) {
@@ -822,6 +984,81 @@ class PandaDaemon {
     panda_->can_send(tx_scratch_);
     total_tx_frames_ += tx_scratch_.size();
     return panda_->comms_healthy();
+  }
+
+  // Exact stock boardd.cc:121-201 safety_setter_thread step
+  bool apply_safety_config(const SafetyConfig& cfg, bool fw_query_done, bool controls_ready,
+                           bool obd_multiplexing_requested) {
+    if (!connected() || panda_->is_bootstub()) return false;
+    if (!fw_query_done) {
+      const uint16_t param = obd_multiplexing_requested ? 0U : 1U;
+      if (!obd_mux_init_ || obd_multiplexing_requested != obd_mux_enabled_) {
+        panda_->set_safety_model(SafetyMode::Elm327, param);
+        obd_mux_enabled_ = obd_multiplexing_requested;
+        obd_mux_init_ = true;
+      }
+      return false;
+    }
+    if (!controls_ready) return false;
+    panda_->set_alternative_experience(cfg.alternative_experience);
+    panda_->set_safety_model(cfg.safety_model, cfg.safety_param);
+    return true;
+  }
+
+  // Exact stock boardd.cc:465-502 send_peripheral_state builder
+  PeripheralStateMsg build_peripheral_state(const PandaStateMsg& ps) {
+    PeripheralStateMsg out{};
+    if (!connected()) return out;
+    out.panda_type = ps.panda_type;
+    out.voltage_mv = ps.voltage_mv;
+    out.current_ma = ps.current_ma;
+    out.fan_speed_rpm = panda_->is_internal() ? panda_->get_fan_speed() : 0U;
+    out.usb_power_mode = last_usb_power_mode_;
+    out.valid = ps.comms_healthy;
+    return out;
+  }
+
+  // Exact stock boardd.cc:591-676 peripheral_control_thread tick
+  void peripheral_control_tick(bool charging_disabled, uint16_t fan_speed_desired,
+                               int driver_cam_integ_lines, bool driver_cam_alive,
+                               bool ignition_on) {
+    if (!connected() || panda_->is_bootstub()) return;
+    if (charging_disabled != prev_charging_disabled_) {
+      const UsbPowerMode mode = charging_disabled ? UsbPowerMode::Client : UsbPowerMode::Cdp;
+      panda_->set_usb_power_mode(mode);
+      last_usb_power_mode_ = static_cast<uint8_t>(mode);
+      prev_charging_disabled_ = charging_disabled;
+    }
+    if (!panda_->is_internal()) return;
+
+    if (fan_speed_desired != prev_fan_speed_) {
+      panda_->set_fan_speed(fan_speed_desired);
+      prev_fan_speed_ = fan_speed_desired;
+    }
+    uint16_t ir_pwr = 0;
+    if (driver_cam_alive) {
+      const double il = integ_lines_filter_.update(static_cast<double>(driver_cam_integ_lines));
+      if (il <= kCutoffIl) {
+        ir_pwr = static_cast<uint16_t>(100.0f * kMinIrPower);
+      } else if (il > kSaturateIl) {
+        ir_pwr = static_cast<uint16_t>(100.0f * kMaxIrPower);
+      } else {
+        ir_pwr = static_cast<uint16_t>(
+            100.0 * (kMinIrPower + ((il - kCutoffIl) * (kMaxIrPower - kMinIrPower) /
+                                    (kSaturateIl - kCutoffIl))));
+      }
+    }
+    if (ir_pwr != prev_ir_pwr_ || ir_pwr >= 50U) {
+      panda_->set_ir_pwr(ir_pwr);
+      prev_ir_pwr_ = ir_pwr;
+    }
+    if (!ignition_on && (++periph_ticks_ % 120U == 1U) && panda_->has_rtc()) {
+      const std::time_t now = std::time(nullptr);
+      struct tm utc{};
+      if (::gmtime_r(&now, &utc)) {
+        sync_time(*panda_, SyncTimeDir::ToPanda, utc);
+      }
+    }
   }
 
   // 2 Hz health & heartbeat tick (stock boardd.cc::send_panda_states + panda_state_thread)
@@ -871,6 +1108,7 @@ class PandaDaemon {
       return msg;
     }
     const PandaHealthPkt& h = *health_opt;
+    last_usb_power_mode_ = h.usb_power_mode_pkt;
 
     const bool ignition = (h.ignition_line_pkt != 0U) || (h.ignition_can_pkt != 0U);
 
@@ -947,6 +1185,8 @@ class PandaDaemon {
 
  private:
   std::unique_ptr<PandaDevice> panda_;
+  CanMonitor can_mon_;
+  FirstOrderFilter integ_lines_filter_;
   std::vector<PandaCanFrame> rx_scratch_;
   std::vector<PandaCanFrame> tx_scratch_;
   uint64_t total_rx_frames_ = 0;
@@ -955,6 +1195,13 @@ class PandaDaemon {
   uint32_t checksum_errors_ = 0;
   int64_t last_fps_ns_ = 0;
   double rx_fps_ = 0.0;
+  bool obd_mux_init_ = false;
+  bool obd_mux_enabled_ = false;
+  bool prev_charging_disabled_ = false;
+  uint16_t prev_fan_speed_ = 999;
+  uint16_t prev_ir_pwr_ = 999;
+  uint8_t last_usb_power_mode_ = 0;
+  uint32_t periph_ticks_ = 0;
 };
 
 }  // namespace lp

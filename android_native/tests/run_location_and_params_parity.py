@@ -68,6 +68,26 @@ int main() {
   }
   if (llk.posenet_ok) return 4;  // Must detect posenet std spike!
 
+  // Verify handle_gps() + update_reset_tracker() (exact stock locationd.cc:349-405 & 585-592)
+  lp::GpsLocationMsg gps{};
+  gps.latitude = 37.7749;
+  gps.longitude = -122.4194;
+  gps.altitude = 15.0;
+  gps.v_ned = {{10.0, 0.0, 0.0}};
+  gps.bearing_deg = 0.0;
+  gps.accuracy = 2.0;
+  gps.vertical_accuracy = 3.0;
+  gps.speed_accuracy = 0.2;
+  gps.bearing_accuracy_deg = 2.0;
+  gps.flags = 1;
+  gps.unix_timestamp_millis = 1700000000000LL;
+  gps.valid = true;
+  loc.handle_gps(5.5, gps);
+  llk = loc.build_live_location(5.5);
+  if (!llk.gps_ok || !std::isfinite(llk.position_geodetic[0])) return 9;
+  std::printf("LOCATIOND_GPS gps_ok=%d geodetic=[%.4f,%.4f,%.1f]\n",
+              llk.gps_ok ? 1 : 0, llk.position_geodetic[0], llk.position_geodetic[1], llk.position_geodetic[2]);
+
   // === 2) Verify ParamsLearnerService (9-state Rednose CarKalman EKF) ===
   lp::VehicleModelParams vmp{};
   vmp.mass = 1600.0;

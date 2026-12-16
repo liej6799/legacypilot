@@ -4,7 +4,7 @@
 
 [![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)](BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **162** exact stock Ubuntu openpilot items (**162/162 · 100.0%** bit-exact) across **17** crucial driving services (**17/17** at 100%). Full line-by-line symbol table: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md).</sub>
+<sub>* Tracks **163** exact stock Ubuntu openpilot items (**163/163 · 100.0%** bit-exact) across **17** crucial driving services (**17/17** at 100%). Full line-by-line symbol table: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md).</sub>
 
 ---
 
@@ -28,7 +28,7 @@
 | [**`locationd`**](BIT_PERFECT_SPEC.md#locationd) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Real stock Rednose 22-state ESKF (LiveKalman) + LocalizerService compiled natively for Android arm64-v8a |
 | [**`paramsd`**](BIT_PERFECT_SPEC.md#paramsd) | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | Real stock Rednose 9-state EKF (CarKalman) + ParamsLearnerService compiled natively for Android arm64-v8a (+1.5 deg offset -> 1.491 deg convergence) |
 | [**`torqued`**](BIT_PERFECT_SPEC.md#torqued) | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | 100% bit-exact vs stock torqued.py (3x3 Jacobi TLS/SVD vs np.linalg.svd on 1200 pts: max diff 6.66e-15) |
-| [**`pandad (boardd)`**](BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `5/5` | `10/10` | 🟢 **100%** | Bit-exact CAN 2.0/FD pack/unpack (0/4375 byte diffs), health_t v14 & can_health_t v5; live verified on BLACK_PANDA over Android usbdevfs |
+| [**`pandad (boardd)`**](BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | Bit-exact CAN 2.0/FD pack/unpack (0/4375 byte diffs), health_t v14 & can_health_t v5; live verified on BLACK_PANDA over Android usbdevfs |
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
 👉 **Full symbol-by-symbol MACRO / STATE / FUNCTION table**: [`android_native/BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md)
@@ -38,10 +38,10 @@
 ## Verified Benchmarks & Parity Tests
 
 - **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all 13 managed threads incl. `pandad` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)
-- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 20/20 Passing)**:
+- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 21/21 Passing)**:
   - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)
   - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `6.66e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)
-  - `android_native/tests/run_panda_parity.py`: **2 / 2 PASS** (CAN 2.0 & CAN-FD pack/unpack `0/4375` byte diffs vs `panda/__init__.py`, 64B chunked streaming, `health_t` v14 + `can_health_t` v5 + `PandaDaemon` fail-closed state machine)
+  - `android_native/tests/run_panda_parity.py`: **3 / 3 PASS** (CAN 2.0 & CAN-FD pack/unpack `0/4375` byte diffs vs `panda/__init__.py`, `health_t` v14 + `can_health_t` v5 + `PandaDaemon` + `ControlsManager` Panda safety mismatch / relay / USB / CAN Error priority + `boardd` helpers)
   - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.107 ms` + `LongitudinalMpc` N=12 `0.074 ms` ACC/lead0/blended + `uiPlan`)
   - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)
   - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)
