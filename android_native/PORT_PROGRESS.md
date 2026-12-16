@@ -22,6 +22,25 @@ Reference Hardware Verified: **POCO X6 5G** (Snapdragon 7s Gen 2, Adreno 710, An
 
 ## Service-by-Service Parity Matrix (vs. Stock Ubuntu OpenPilot)
 
+| Service / Library | Stock Source | Native C++23 Port | Parity / Progress | Remaining to 100% Bit-Exact |
+|---|---|---|---:|---|
+| **`camerad`** | `selfdrive/camerad` | `cpp/android/camera_ndk.cpp` | **100%** | NDK Camera2 zero-copy AHB (`drop=0`, 20–30 Hz) |
+| **`modeld`** | `selfdrive/hybrid_modeld/models/driving.cc` | `cpp/core/thneed_runner.cpp`, `model_output.hpp` | **85%** | Unpack `velocity[33]`, `acceleration[33]`, `orientation[33]`, `orientationRate[33]`, `meta.desireState[8]`, `leadsV3` stds & `lead1` |
+| **`ui`** | `selfdrive/ui/qt/*` | `cpp/android/stock_ui.cpp`, `gl_renderer.cpp` | **95%** | Stock GLES 3.2 UI + HarfBuzz GPOS `Inter` fonts + `< 3 ms` touch latency |
+| **`calibrationd`** | `selfdrive/locationd/calibrationd.py` | `cpp/core/live_calibration.hpp` | **100%** | Bit-exact verified (`4.2e-17 rad`) + 9×6 board intrinsics (`RMSE=0.63 px`) |
+| **`radard`** | `selfdrive/controls/radard.py` | `cpp/core/radar_service.hpp` | **100%** | Bit-exact verified (`1.4e-13`); wire `leadsV3` stds & `lead1` from `modeld` |
+| **`desire_helper`** | `selfdrive/controls/lib/desire_helper.py` | `cpp/core/planner_service.hpp` | **100%** | Bit-exact verified (`3.3e-16`); wire `meta.desireState` from `modeld` |
+| **`plannerd` (MPC)** | `selfdrive/controls/plannerd.py`, `lat_mpc.py`, `long_mpc.py` | `cpp/core/planner_service.hpp` | **35%** | Helpers bit-exact (`9.1e-14`); port real ACADOS SQP_RTI + HPIPM + BLASFEO C solvers (`LateralMpc` N=32, `LongitudinalMpc` N=12) + `publish_ui_plan` |
+| **`controlsd`** | `selfdrive/controls/controlsd.py`, `events.py`, `lib/*` | `cpp/core/controls_service.hpp` | **45%** | 5-state machine & 14-fault fail-closed checks verified; port `AlertManager`, `VehicleModel`, `PIDController`, `LongControl`, `LatControl*`, `drive_helpers` |
+| **`safety_model`** | `panda/board/safety.h` | `cpp/core/safety_model.hpp` | **95%** | Generic limits, pedals & 2 s heartbeat verified (vehicle CAN hooks blank `NO_OUTPUT`); add `steer_angle_cmd_checks` & `update_sample()` |
+| **`thermald`** | `selfdrive/thermald/thermald.py`, `power_monitoring.py` | `cpp/core/thermal_service.hpp` | **70%** | Thermal hysteresis bit-exact (`5.4e-13 °C`); port `PowerMonitoring` |
+| **`managerd`** | `selfdrive/manager/manager.py`, `process.py` | `cpp/core/process_manager.hpp` | **90%** | 9 supervised threads, policies, watchdog & crash auto-restart verified |
+| **`sensord`** | `system/sensord` | `cpp/android/sensor_ndk.cpp` | **85%** | NDK `ASensorManager` gyro + accel (~90–100 Hz); add mag/bias alignment for `locationd` |
+| **`locationd`** | `selfdrive/locationd/locationd.cc` + `live_kf` | *Not yet ported* | **0%** | Port stock C++/Eigen Rednose `LiveKalman` EKF (`liveLocationKalman`) |
+| **`paramsd`** | `selfdrive/locationd/paramsd.py` + `car_kf` | *Not yet ported* | **0%** | Port Rednose `CarKalman` C++/Eigen EKF (`liveParameters`) |
+| **`torqued`** | `selfdrive/locationd/torqued.py` | *Not yet ported* | **0%** | Port `TorqueBuckets` + SVD/TLS estimator (`liveTorqueParameters`) |
+| **Vehicle / CAN** | `selfdrive/car/*`, `pandad`, `boardd` | `BlankNoOutputHooks` | **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) until core stack is 100% |
+
 ### 1. Completed & Bit-Exact Verified (100% Core Logic Parity)
 - **`calibrationd`** (`selfdrive/locationd/calibrationd.py` → `cpp/core/live_calibration.hpp`)
   - 2,500-step cross-test across all 4 states `[Uncalibrated, Calibrated, Invalid, Recalibrating]`: `0` mismatches, max `smooth_rpy` error `4.163e-17 rad`, max spread error `2.776e-17 rad`.
