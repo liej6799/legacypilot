@@ -829,34 +829,37 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
       y += 86.0f * s;
     }
 
-    // Live Managed Threads card (exact openpilot managerState visibility — 13 threads)
-    const UiRect pcard{inner_x, y + 14.0f * s, inner_w, panel.bottom() - (y + 40.0f * s)};
+    // Live Managed Threads card (exact openpilot managerState visibility — up to 18 threads, 2x9 grid)
+    const UiRect pcard{inner_x, y + 14.0f * s, inner_w, panel.bottom() - (y + 36.0f * s)};
     canvas_.fill_rounded_rect(pcard, 20.0f * s, UiColor::hex(0x1E1E1E),
                               1.5f * s, UiColor::rgba8(255, 255, 255, 35));
-    canvas_.draw_text(FontStyle::InterMedium, 32.0f * s, pcard.x + 30.0f * s, pcard.y + 36.0f * s,
+    canvas_.draw_text(FontStyle::InterMedium, 30.0f * s, pcard.x + 30.0f * s, pcard.y + 32.0f * s,
                       "Managed Driving Service Threads (managerd)", kColWhite, TextAlign::Left, true);
 
+    const size_t n_procs = std::min<size_t>(manager_state.processes.size(), 18);
+    const size_t rows_per_col = std::max<size_t>(1, (n_procs + 1) / 2);
     const float col_w = (pcard.w - 60.0f * s) * 0.5f;
-    const float row_step = 58.0f * s;
-    for (size_t i = 0; i < manager_state.processes.size() && i < 14; ++i) {
+    const float avail_h = std::max(120.0f * s, pcard.h - 76.0f * s);
+    const float row_step = std::min(56.0f * s, avail_h / static_cast<float>(rows_per_col));
+    for (size_t i = 0; i < n_procs; ++i) {
       const auto& p = manager_state.processes[i];
-      const int col = static_cast<int>(i / 7);
-      const int row = static_cast<int>(i % 7);
+      const int col = static_cast<int>(i / rows_per_col);
+      const int row = static_cast<int>(i % rows_per_col);
       const float rx = pcard.x + 30.0f * s + col * col_w;
-      const float ry = pcard.y + 84.0f * s + row * row_step;
+      const float ry = pcard.y + 74.0f * s + row * row_step;
 
       const UiColor dot_col = p.running ? kColToggleOn : (p.should_be_running ? kColDanger : UiColor::hex(0x666666));
-      canvas_.fill_circle(rx + 12.0f * s, ry, 9.0f * s, dot_col);
-      canvas_.draw_text(FontStyle::InterMedium, 28.0f * s, rx + 34.0f * s, ry,
+      canvas_.fill_circle(rx + 10.0f * s, ry, 8.0f * s, dot_col);
+      canvas_.draw_text(FontStyle::InterMedium, 25.0f * s, rx + 30.0f * s, ry,
                         p.name, kColWhite, TextAlign::Left, true);
 
       char stat[64];
       if (p.running) {
-        std::snprintf(stat, sizeof(stat), "%.1f Hz  (rst:%u)", p.hz, p.restarts);
+        std::snprintf(stat, sizeof(stat), "%.1f Hz (rst:%u)", p.hz, p.restarts);
       } else {
         std::snprintf(stat, sizeof(stat), "STOPPED (rst:%u)", p.restarts);
       }
-      canvas_.draw_text(FontStyle::Mono, 22.0f * s, rx + col_w - 28.0f * s, ry,
+      canvas_.draw_text(FontStyle::Mono, 20.0f * s, rx + col_w - 24.0f * s, ry,
                         stat, p.running ? UiColor::hex(0x80D8A6) : UiColor::hex(0x999999),
                         TextAlign::Right, true);
     }

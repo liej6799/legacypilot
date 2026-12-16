@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1158" width="1000" height="1158">
-  <rect x="0" y="0" width="1000" height="1158" rx="8" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1376" width="1000" height="1376">
+  <rect x="0" y="0" width="1000" height="1376" rx="8" fill="#0d1117"/>
   <text x="20" y="29" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#f0f6fc">LegacyPilot Native Android — Bit-Perfect OpenPilot Port Map</text>
-  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 167/167 (100.0%)  ·  Macros/Consts: 59/59  ·  State Vars: 38/38  ·  Functions: 70/70  ·  Services: 18/18 (18 at 100%)</text>
+  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 182/182 (100.0%)  ·  Macros/Consts: 63/63  ·  State Vars: 42/42  ·  Functions: 77/77  ·  Services: 23/23 (23 at 100%)</text>
   <rect x="615" y="17" width="12" height="12" rx="2" fill="#2ea043"/>
-  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (167)</text>
+  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (182)</text>
   <rect x="745" y="17" width="12" height="12" rx="2" fill="#d29922"/>
   <text x="762" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Partial (0)</text>
   <rect x="845" y="17" width="12" height="12" rx="2" fill="#30363d" stroke="#484f58" stroke-width="0.8"/>
@@ -126,7 +126,7 @@
     <rect x="375.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] ui :: UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib} — Bit-Exact</title></rect>
     <rect x="393.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: GlRenderer EGL window + offscreen Pbuffer context — Bit-Exact</title></rect>
     <rect x="411.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: HarfBuzz OpenType GPOS kerning atlas + text layout — Bit-Exact</title></rect>
-    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon — Bit-Exact</title></rect>
+    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (18-thread 2x9 grid), DM face icon — Bit-Exact</title></rect>
     <rect x="447.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Render uiPlan MPC trajectory path — Bit-Exact</title></rect>
   </g>
   <g>
@@ -329,5 +329,61 @@
     <rect x="194.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat) — Bit-Exact</title></rect>
     <rect x="212.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda} — Bit-Exact</title></rect>
   </g>
-  <text x="20" y="1150" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, opendbc/can, OEM safety_*.h) intentionally left blank (NO_OUTPUT).</text>
+  <text x="20" y="1152" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Driver Monitoring, Timing &amp; Diagnostics  <tspan fill="#3fb950" font-weight="600">(15/15 · 100%)</tspan></text>
+  <g>
+    <title>dmonitoringd: 5/5 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="20.0" y="1162.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="32.0" y="1184.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">dmonitoringd</text>
+    <text x="317.3" y="1184.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">5/5 (100%)</text>
+    <rect x="32.0" y="1192.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="1192.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] dmonitoringd :: DRIVER_MONITOR_SETTINGS (AWARENESS_TIME=35s, DISTRACTED_TIME=11s, FACE/EYE/SG/BLINK/POSE thresholds, TICI &amp; EON DT_DMON) — Bit-Exact</title></rect>
+    <rect x="50.0" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] dmonitoringd :: RESIZED_FOCAL=320, H=320, W=160, FULL_W=426, DM_OUTPUT_SIZE=39, DM_MODEL=320x640, tici_dm_crop — Bit-Exact</title></rect>
+    <rect x="68.0" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] dmonitoringd :: RunningStat / RunningStatFilter + DriverPose + DriverBlink + DriverStatus (awareness, active/passive, hi_stds, terminal_alert_cnt/time) — Bit-Exact</title></rect>
+    <rect x="86.0" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] dmonitoringd :: face_orientation_from_net + DriverStatus::{set_policy, get_pose, update, _set_timers, _is_driver_distracted, step_daemon} — Bit-Exact</title></rect>
+    <rect x="104.0" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] dmonitoringd :: DMonitoringModelParser::{softplus, compute_crop_rect, crop_yuv, yuv_to_tensor, parse_output (39 floats)} — Bit-Exact</title></rect>
+  </g>
+  <g>
+    <title>clocksd: 2/2 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="345.3" y="1162.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="357.3" y="1184.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">clocksd</text>
+    <text x="642.7" y="1184.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">2/2 (100%)</text>
+    <rect x="357.3" y="1192.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="1192.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] clocksd :: ClocksMsg {boot_time_nanos, monotonic_nanos, monotonic_raw_nanos, wall_time_nanos, modem_uptime_millis} — Bit-Exact</title></rect>
+    <rect x="375.3" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] clocksd :: ClocksService::{read_clock_ns, read_arm_cntpct_ms, sample} + thread_clocksd — Bit-Exact</title></rect>
+  </g>
+  <g>
+    <title>ubloxd: 4/4 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="670.7" y="1162.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="682.7" y="1184.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">ubloxd</text>
+    <text x="968.0" y="1184.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">4/4 (100%)</text>
+    <rect x="682.7" y="1192.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="682.7" y="1192.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="682.7" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] ubloxd :: PREAMBLE=0xB5 0x62, HEADER=6B, CHECKSUM=2B, GPS_PI=3.1415926535898, GLONASS_URA_LOOKUP[16] — Bit-Exact</title></rect>
+    <rect x="700.7" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] ubloxd :: UbloxMsgParser stream buffer + GPS subframe 1-3 &amp; GLONASS string 1-5 reassembly maps — Bit-Exact</title></rect>
+    <rect x="718.7" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ubloxd :: ubx_add_checksum / build_ubx_mga_ini_time_utc / UbloxMsgParser::{add_data, feed_chunk, gen_msg} — Bit-Exact</title></rect>
+    <rect x="736.7" y="1206.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ubloxd :: parse_nav_pvt (0x0107), parse_rxm_rawx (0x0215), parse_rxm_sfrbx (0x0213 GPS+GLONASS), parse_nav_sat (0x0135), parse_mon_hw/hw2 (0x0A09/0B) — Bit-Exact</title></rect>
+  </g>
+  <g>
+    <title>proclogd: 2/2 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="20.0" y="1252.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="32.0" y="1274.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">proclogd</text>
+    <text x="317.3" y="1274.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">2/2 (100%)</text>
+    <rect x="32.0" y="1282.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="1282.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="1296.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] proclogd :: ProcLogMsg {self_pid, self_num_threads, cpu_count, self_cpu_user/sys, rss/vms, mem_total/free/avail/cached} — Bit-Exact</title></rect>
+    <rect x="50.0" y="1296.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] proclogd :: Parser::{cpuTimes, memInfo, procStat, cmdline} + ProcLogService::sample — Bit-Exact</title></rect>
+  </g>
+  <g>
+    <title>deleter: 2/2 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="345.3" y="1252.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="357.3" y="1274.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">deleter</text>
+    <text x="642.7" y="1274.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">2/2 (100%)</text>
+    <rect x="357.3" y="1282.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="1282.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="1296.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] deleter :: MIN_BYTES = 5 GiB, MIN_PERCENT = 10%, DELETE_LAST = [&#x27;boot&#x27;, &#x27;crash&#x27;] — Bit-Exact</title></rect>
+    <rect x="375.3" y="1296.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] deleter :: get_available_bytes / get_available_percent / listdir_by_creation / has_lock_file / deleter_thread step — Bit-Exact</title></rect>
+  </g>
+  <text x="20" y="1368" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, opendbc/can, OEM safety_*.h) intentionally left blank (NO_OUTPUT).</text>
 </svg>

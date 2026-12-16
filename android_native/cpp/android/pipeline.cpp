@@ -93,13 +93,17 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
   manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
   manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
+  manager_->register_thread("dmonitoringd", ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_dmonitoringd(c); }, 4.0);
+  manager_->register_thread("clocksd",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_clocksd(c); },      5.0);
+  manager_->register_thread("ubloxd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_ubloxd(c); },       5.0);
+  manager_->register_thread("proclogd",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_proclogd(c); },     6.0);
   manager_->register_thread("soundd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_soundd(c); },       4.0);
   manager_->register_thread("ui",           ThreadPolicy::AlwaysRun,  [this, w = window_, width, height](ThreadContext& c) {
     thread_ui(c, w, width, height);
   }, 6.0);
 
   manager_->start();
-  LP_PIPE_LOGI("ProcessManager started 14 managed openpilot service threads");
+  LP_PIPE_LOGI("ProcessManager started 18 managed openpilot service threads");
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
@@ -448,7 +452,14 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
           PigeonUbx::init(*daemon->device());
           pigeon_inited = true;
         }
-        (void)PigeonUbx::receive_serial(*daemon->device());
+        auto raw_bytes = PigeonUbx::receive_serial(*daemon->device());
+        if (!raw_bytes.empty()) {
+          UbloxRawMsg raw{};
+          raw.data.assign(raw_bytes.begin(), raw_bytes.end());
+          raw.mono_time_ns = now_ns;
+          raw.valid = true;
+          bus_.ublox_raw.publish(raw);
+        }
       }
 
       // Honest CAN liveness from CanMonitor (NOT Panda USB comms health!)
@@ -1058,6 +1069,7 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     LiveTorqueParametersMsg ltp_msg{};
     ModelV2Msg md{};
     CanBatchMsg can_rx{};
+    DriverMonitoringStateMsg dm{};
     bus_.car_state.latest(cs);
     bus_.live_calibration.latest(cal);
     bus_.device_state.latest(dev);
@@ -1069,6 +1081,7 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     const bool has_lp = bus_.live_parameters.latest(lp_msg);
     const bool has_ltp = bus_.live_torque_parameters.latest(ltp_msg);
     const bool has_md = bus_.model_v2.latest(md);
+    const bool has_dm = bus_.driver_monitoring_state.latest(dm);
     if (bus_.can_rx.latest(can_rx)) {
       controls.data_sample(can_rx, has_ps ? &ps : nullptr, cs);
     }
@@ -1088,7 +1101,8 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
         has_lp ? &lp_msg : nullptr,
         has_md ? &md : nullptr,
         has_ltp ? &ltp_msg : nullptr,
-        &cc);
+        &cc,
+        has_dm ? &dm : nullptr);
     bus_.controls_state.publish(out);
     if (cc.valid) bus_.car_control.publish(cc);
     ctx.heartbeat();
@@ -1096,6 +1110,93 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     const auto elapsed = std::chrono::steady_clock::now() - t0;
     if (elapsed < kPeriod) {
       std::this_thread::sleep_for(kPeriod - elapsed);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 15: dmonitoringd (10 Hz, AlwaysRun) — Driver Monitoring State Machine
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_dmonitoringd(ThreadContext& ctx) {
+  DriverStatus dm(is_rhd_.load(std::memory_order_relaxed), DriverMonitorSettings(/*tici=*/false, 0.1));
+  constexpr auto kPeriod = std::chrono::milliseconds(100);  // 10 Hz (stock DT_DMON = 0.1s)
+
+  while (ctx.running()) {
+    const auto t0 = std::chrono::steady_clock::now();
+    CarStateMsg cs{};
+    LiveCalibrationMsg cal{};
+    ControlsStateMsg ctrl{};
+    ModelV2Msg md{};
+    bus_.car_state.latest(cs);
+    bus_.live_calibration.latest(cal);
+    bus_.controls_state.latest(ctrl);
+    bus_.model_v2.latest(md);
+
+    DriverStateMsg ds{};  // Waiting for front-cam dmonitoringmodeld stream (valid=false -> passive wheel-touch mode)
+    const std::array<double, 3> rpy = {
+        cal.snap.smooth_rpy[0], cal.snap.smooth_rpy[1], cal.snap.smooth_rpy[2]};
+    const DriverMonitoringStateMsg out = dm.step_daemon(ds, rpy, cs, ctrl.enabled);
+    bus_.driver_monitoring_state.publish(out);
+    ctx.heartbeat();
+
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    if (elapsed < kPeriod) {
+      std::this_thread::sleep_for(kPeriod - elapsed);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 16: clocksd (1 Hz, AlwaysRun) — Monotonic / Wall / Boottime Sync
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_clocksd(ThreadContext& ctx) {
+  while (ctx.running()) {
+    bus_.clocks.publish(ClocksService::sample());
+    ctx.heartbeat();
+    for (int i = 0; i < 10 && ctx.running(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 17: ubloxd (10 Hz, AlwaysRun) — Binary UBX Frame Decoder
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_ubloxd(ThreadContext& ctx) {
+  UbloxMsgParser parser;
+  uint64_t raw_seq = 0;
+
+  while (ctx.running()) {
+    UbloxRawMsg raw{};
+    if (bus_.ublox_raw.wait_next(raw_seq, raw, 250, ctx.stop_token()) && raw.valid && !raw.data.empty()) {
+      const float t_s = static_cast<float>(raw.mono_time_ns) * 1e-9f;
+      auto pkts = parser.feed_chunk(t_s, raw.data.data(), raw.data.size());
+      for (const auto& pkt : pkts) {
+        if (pkt.type == ublox::ParsedType::NavPvt) {
+          bus_.gps_location.publish(pkt.gps_location);
+        }
+      }
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 18: proclogd + deleter (0.5 Hz, AlwaysRun) — /proc Profiler & Route Quota
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_proclogd(ThreadContext& ctx) {
+  const std::string routes_dir = base_dir_ + "/routes";
+  int tick = 0;
+
+  while (ctx.running()) {
+    bus_.proc_log.publish(ProcLogService::sample());
+    // Run stock deleter quota check every 30 s (15 ticks @ 0.5 Hz)
+    if ((tick++ % 15) == 0) {
+      (void)DeleterService::step(routes_dir);
+    }
+    ctx.heartbeat();
+    for (int i = 0; i < 20 && ctx.running(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
 }

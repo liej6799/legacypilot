@@ -10,7 +10,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 
 [![LegacyPilot Bit-Perfect Port Map](android_native/docs/progress.svg)](android_native/BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **167** exact stock Ubuntu openpilot items (**167/167 · 100.0%** bit-exact: **59/59** macros & constants, **38/38** state variables, **70/70** functions & solvers) across **18** crucial driving services (**18/18** active, **18/18** at 100%), plus **94/94** stock `events.py` definitions and **14** supervised Android NDK threads (`rst:0` live). Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
+<sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **18** supervised Android NDK threads. Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
 
 ### Exact Audit vs. Stock Ubuntu OpenPilot
 
@@ -21,23 +21,28 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | [**`modeld`**](android_native/BIT_PERFECT_SPEC.md#modeld) | `5/5` | `4/4` | `4/4` | `13/13` | 🟢 **100%** | OpenCL FP16 Thneed + full `modelV2` unpacking (`velocity`, `accel`, `orientation`, `desireState`, `leadsV3[0..1]`) |
 | [**`calibrationd`**](android_native/BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | Bit-exact (`4.16e-17 rad`) + 9×6 board intrinsics (`RMSE=0.63 px`) |
 | [**`sensord`**](android_native/BIT_PERFECT_SPEC.md#sensord) | `1/1` | `2/2` | `3/3` | `6/6` | 🟢 **100%** | Gyro, uncalibrated gyro+bias, accel (100 Hz), mag (50 Hz) & ambient temp + monotonic sync |
-| [**`managerd`**](android_native/BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 14 supervised threads (`rst:0` live), policies, watchdog, auto-restart & atomic `ParamsStore` |
-| [**`ui`**](android_native/BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | Stock GLES 3.2 UI, HarfBuzz GPOS `Inter` fonts, `< 3 ms` touch, `uiPlan` path, `OffroadAlert` banners & DM face icon |
-| [**`soundd`**](android_native/BIT_PERFECT_SPEC.md#soundd) | `1/1` | `1/1` | `1/1` | `3/3` | 🟢 **100%** | Native Android AAudio 14th managed thread synthesizing stock openpilot chimes/warnings (`19.9 Hz`, `rst:0` live) |
+| [**`managerd`**](android_native/BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 18 supervised threads, policies, watchdog, auto-restart & atomic `ParamsStore` |
+| [**`ui`**](android_native/BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | Stock GLES 3.2 UI, HarfBuzz GPOS `Inter` fonts, `< 3 ms` touch, `uiPlan` path, `OffroadAlert` banners, 18-thread grid & DM face icon |
+| [**`soundd`**](android_native/BIT_PERFECT_SPEC.md#soundd) | `1/1` | `1/1` | `1/1` | `3/3` | 🟢 **100%** | Native Android AAudio managed thread synthesizing stock openpilot chimes/warnings (`19.9 Hz`, `rst:0` live) |
 | [**`thermald`**](android_native/BIT_PERFECT_SPEC.md#thermald) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Hysteresis (`5.4e-13 °C`), Android sysfs, live `PowerMonitoring` (incl. legacy battery cutoffs) & live `OffroadAlertTracker` |
 | [**`radard`**](android_native/BIT_PERFECT_SPEC.md#radard) | `3/3` | `2/2` | `4/4` | `9/9` | 🟢 **100%** | Bit-exact (`1.42e-13`, `0/1000` flag diffs) + full `leadsV3` stds & `lead1` |
 | [**`desire_helper`**](android_native/BIT_PERFECT_SPEC.md#desire_helper) | `2/2` | `1/1` | `1/1` | `4/4` | 🟢 **100%** | Bit-exact (`3.33e-16`, `0/1000` diffs) + `meta.desireState` wired |
 | [**`plannerd (MPC)`**](android_native/BIT_PERFECT_SPEC.md#plannerd-mpc) | `6/6` | `2/2` | `7/7` | `15/15` | 🟢 **100%** | Real ACADOS SQP_RTI + HPIPM + BLASFEO C solvers (`LateralMpc` N=32 `0.11 ms`, `LongitudinalMpc` N=12 `0.08 ms`) + `publish_ui_plan` |
-| [**`controlsd`**](android_native/BIT_PERFECT_SPEC.md#controlsd) | `6/6` | `7/7` | `7/7` | `20/20` | 🟢 **100%** | ALL **94/94** stock events + live `data_sample()`/`state_control()`→`CarControlMsg`, LDW, `AlertManager`, `VehicleModel` (`7.8e-15`), `PID` (`9.3e-15`), `LongControl` (`9.4e-14`), all 5 `LatControl*` (`2.1e-13`), `drive_helpers` (`1.2e-15`) |
+| [**`controlsd`**](android_native/BIT_PERFECT_SPEC.md#controlsd) | `6/6` | `7/7` | `7/7` | `20/20` | 🟢 **100%** | ALL **94/94** stock events + DM event routing + live `data_sample()`/`state_control()`→`CarControlMsg`, LDW, `AlertManager`, `VehicleModel` (`7.8e-15`), `PID` (`9.3e-15`), `LongControl` (`9.4e-14`), all 5 `LatControl*` (`2.1e-13`), `drive_helpers` (`1.2e-15`) |
 | [**`safety_model`**](android_native/BIT_PERFECT_SPEC.md#safety_model) | `3/3` | `3/3` | `7/7` | `13/13` | 🟢 **100%** | Complete generic `safety.h` (CRC8/16, `ALT_EXP_*`, `rx_msg_safety_check`, torque, angle, longitudinal/interceptor, `pcm_cruise_check`, `safety_tick`, 2 s heartbeat); vehicle hooks blank (`NO_OUTPUT`) |
 | [**`locationd`**](android_native/BIT_PERFECT_SPEC.md#locationd) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Real Rednose C++/Eigen 22-state `LiveKalman` ESKF + live Android GPS (`handle_gps()`) + `handle_gnss()` (`GnssMeasurementsMsg`) |
 | [**`paramsd`**](android_native/BIT_PERFECT_SPEC.md#paramsd) | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | Real Rednose C++/Eigen 9-state `CarKalman` EKF + `ParamsLearnerService` (`+1.50° → 1.4911°`) |
 | [**`torqued`**](android_native/BIT_PERFECT_SPEC.md#torqued) | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | `TorqueBuckets` + 3×3 TLS/SVD `TorqueEstimator` (`5.77e-15` vs `np.linalg.svd`) |
-| [**`pandad (boardd)`**](android_native/BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | Multi-Panda `usbdevfs` daemon (`0/4375` CAN-FD diffs, `health_t` v14, live `safety_setter`/`peripheral_control`/`PigeonUbx`, `flash_panda`/`read_panda_logs`; live `CAN Error` verified on `BLACK_PANDA`) |
+| [**`pandad (boardd)`**](android_native/BIT_PERFECT_SPEC.md#pandad-boardd) | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | Multi-Panda `usbdevfs` daemon (`0/4375` CAN-FD diffs, `health_t` v14, live `safety_setter`/`peripheral_control`/`PigeonUbx`→`ubloxd`, `flash_panda`/`read_panda_logs`; live `CAN Error` verified on `BLACK_PANDA`) |
+| [**`dmonitoringd`**](android_native/BIT_PERFECT_SPEC.md#dmonitoringd) | `2/2` | `1/1` | `2/2` | `5/5` | 🟢 **100%** | Bit-exact `DriverStatus` + `RunningStatFilter` (`4.996e-16` max diff, `0/500` event/mode diffs) + 39-float DM parser |
+| [**`clocksd`**](android_native/BIT_PERFECT_SPEC.md#clocksd) | `0/0` | `1/1` | `1/1` | `2/2` | 🟢 **100%** | 1 Hz `CLOCK_BOOTTIME` / `CLOCK_MONOTONIC` / `CLOCK_MONOTONIC_RAW` / `CLOCK_REALTIME` + ARM64 `cntpct_el0` |
+| [**`ubloxd`**](android_native/BIT_PERFECT_SPEC.md#ubloxd) | `1/1` | `1/1` | `2/2` | `4/4` | 🟢 **100%** | Zero-dependency UBX binary parser: Fletcher-8 resync, `NAV-PVT`, `RXM-RAWX`, `RXM-SFRBX` (GPS+GLONASS), `NAV-SAT`, `MON-HW`/`HW2` |
+| [**`proclogd`**](android_native/BIT_PERFECT_SPEC.md#proclogd) | `0/0` | `1/1` | `1/1` | `2/2` | 🟢 **100%** | Exact `/proc/stat`, `/proc/meminfo`, `/proc/pid/stat` & `cmdline` parser + Android SELinux-safe sampler |
+| [**`deleter`**](android_native/BIT_PERFECT_SPEC.md#deleter) | `1/1` | `0/0` | `1/1` | `2/2` | 🟢 **100%** | Exact 5 GiB / 10% storage quota cleanup, `.lock` skip, oldest-first & `boot`/`crash`-last ordering |
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
-👉 **Complete symbol-by-symbol specification (all 167 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
-🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `15/44` stock daemons ported)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
+👉 **Complete symbol-by-symbol specification (all 182 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
+🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `20/44` stock daemons ported)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
 
 
 ## About

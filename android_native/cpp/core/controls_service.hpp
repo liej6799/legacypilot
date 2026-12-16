@@ -511,7 +511,8 @@ class ControlsManager {
                         const LiveParametersMsg* live_params = nullptr,
                         const ModelV2Msg* md = nullptr,
                         const LiveTorqueParametersMsg* live_torque = nullptr,
-                        CarControlMsg* out_cc = nullptr) {
+                        CarControlMsg* out_cc = nullptr,
+                        const DriverMonitoringStateMsg* dm = nullptr) {
     ++frame_;
     const bool startup_done = (frame_ >= kStartupGraceTicks);
 
@@ -534,6 +535,13 @@ class ControlsManager {
     }
     if (joystick_mode_) {
       events_.add_stock(StockEventName::JoystickDebug);
+    }
+    if (dm != nullptr && dm->valid) {
+      for (uint16_t ev_id : dm->events) {
+        if (ev_id < kNumStockEvents) {
+          events_.add_stock(static_cast<StockEventName>(ev_id));
+        }
+      }
     }
 
     // Vehicle support intentionally blank -> SafetyMode::NoOutput / Silent refuses actuation

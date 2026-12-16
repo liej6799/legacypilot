@@ -2,8 +2,8 @@
 """
 Generate AnyPS5-style visual progress map (progress.svg), SVG status badges,
 high-level PORT_PROGRESS.md, and exhaustive BIT_PERFECT_SPEC.md tracking EVERY
-stock openpilot MACRO/CONSTANT, STATE VARIABLE, and FUNCTION across all 18 crucial
-driving services.
+stock openpilot MACRO/CONSTANT, STATE VARIABLE, and FUNCTION across all 23 crucial
+driving & system services.
 
 All stock symbols & values are extracted directly from the stock Ubuntu openpilot
 source tree in /root/legacypilot.
@@ -167,13 +167,13 @@ SERVICES: List[ServiceSpec] = [
         slug="managerd",
         stock_path="selfdrive/manager/{manager.py, process.py, process_config.py}",
         port_path="android_native/cpp/core/{process_manager.hpp, params_store.hpp}",
-        parity_note="14 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified live",
+        parity_note="18 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified",
         items=[
             SpecItem("MACRO", "MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)", "ProcessManager period_ms=500 + per-thread watchdog_max_dt_s", "done", "Verified live"),
             SpecItem("MACRO", "ThreadPolicy: always_run, only_onroad, only_offroad", "enum class ThreadPolicy (process_manager.hpp)", "done", "Exact policy enum"),
-            SpecItem("STATE", "ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}", "ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)", "done", "Published @ 2 Hz (14 threads)"),
+            SpecItem("STATE", "ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}", "ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)", "done", "Published @ 2 Hz (18 threads)"),
             SpecItem("FUNC", "ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}", "ManagedThread::{start, request_stop, join, check_watchdog, status}", "done", "Crash & stall tests passing"),
-            SpecItem("FUNC", "ensure_running + manager_thread + manager_cleanup", "ProcessManager::{supervisor_loop, start, stop_all}", "done", "14 threads registered (rst:0 live)"),
+            SpecItem("FUNC", "ensure_running + manager_thread + manager_cleanup", "ProcessManager::{supervisor_loop, start, stop_all}", "done", "18 threads registered"),
             SpecItem("FUNC", "Persistent Params key-value store (atomic put/get/remove)", "ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)", "done", "Suite 7 atomic rename verified"),
         ],
     ),
@@ -189,7 +189,7 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("STATE", "UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib}", "UiScreen + SettingsTab (stock_ui.hpp)", "done", "Live verified"),
             SpecItem("FUNC", "GlRenderer EGL window + offscreen Pbuffer context", "GlRenderer::{init_egl, init_offscreen_pbuffer, render_camera_and_lanes}", "done", "Decoupled < 3 ms touch"),
             SpecItem("FUNC", "HarfBuzz OpenType GPOS kerning atlas + text layout", "UiCanvas + bake_ui_assets.py (ui_canvas.cpp)", "done", "6 stock weights baked"),
-            SpecItem("FUNC", "Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon", "StockUi::draw_* (stock_ui.cpp)", "done", "Live verified on POCO X6 5G"),
+            SpecItem("FUNC", "Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (18-thread 2x9 grid), DM face icon", "StockUi::draw_* (stock_ui.cpp)", "done", "Live verified on POCO X6 5G"),
             SpecItem("FUNC", "Render uiPlan MPC trajectory path", "thread_ui -> bus_.ui_plan -> render_camera_and_lanes (pipeline.cpp)", "done", "Wired to ACADOS uiPlan"),
         ],
     ),
@@ -448,6 +448,91 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("FUNC", "Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}", "PandaDevice::* (panda_service.hpp)", "done", "0/4375 wire diffs (CAN-FD)"),
             SpecItem("FUNC", "boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat)", "PandaDaemon + CanMonitor + std::vector<PandaDaemon> in thread_pandad", "done", "Live CAN timeout -> UI CAN Error"),
             SpecItem("FUNC", "boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda}", "PandaDevice + PandaDaemon + PigeonUbx wired in thread_pandad", "done", "Suite 3 + gap-closure + live verified"),
+        ],
+    ),
+
+    # =========================================================================
+    # 19. DMONITORINGD (DRIVER MONITORING STATE MACHINE + DM MODEL PARSER)
+    # =========================================================================
+    ServiceSpec(
+        category="Driver Monitoring, Timing & Diagnostics",
+        name="dmonitoringd",
+        slug="dmonitoringd",
+        stock_path="selfdrive/legacy_monitoring/{driver_monitor.py, dmonitoringd.py}, common/stat_live.py, selfdrive/hybrid_modeld/models/dmonitoring.{h,cc}",
+        port_path="android_native/cpp/core/dmonitoring_service.hpp + pipeline.cpp::thread_dmonitoringd",
+        parity_note="100% bit-exact vs stock driver_monitor.py (500-step trace: max awareness diff 4.996e-16, 0/500 event/mode mismatches) + 39-float DM parser",
+        items=[
+            SpecItem("MACRO", "DRIVER_MONITOR_SETTINGS (AWARENESS_TIME=35s, DISTRACTED_TIME=11s, FACE/EYE/SG/BLINK/POSE thresholds, TICI & EON DT_DMON)", "DriverMonitorSettings (dmonitoring_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("MACRO", "RESIZED_FOCAL=320, H=320, W=160, FULL_W=426, DM_OUTPUT_SIZE=39, DM_MODEL=320x640, tici_dm_crop", "kDmResizedFocal..kDmFullW + DMonitoringModelParser::k* (dmonitoring_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("STATE", "RunningStat / RunningStatFilter + DriverPose + DriverBlink + DriverStatus (awareness, active/passive, hi_stds, terminal_alert_cnt/time)", "RunningStatFilter, DriverPose, DriverBlink, DriverStatus (dmonitoring_service.hpp)", "done", "Parity 4.996e-16 (500 steps)"),
+            SpecItem("FUNC", "face_orientation_from_net + DriverStatus::{set_policy, get_pose, update, _set_timers, _is_driver_distracted, step_daemon}", "dmonitoring_service.hpp + thread_dmonitoringd -> controlsd & UI", "done", "0/500 event mismatches"),
+            SpecItem("FUNC", "DMonitoringModelParser::{softplus, compute_crop_rect, crop_yuv, yuv_to_tensor, parse_output (39 floats)}", "DMonitoringModelParser (dmonitoring_service.hpp)", "done", "Verified in DM parity suite"),
+        ],
+    ),
+
+    # =========================================================================
+    # 20. CLOCKSD (MONOTONIC / WALL / BOOTTIME / ARM CNTPCT SYNC)
+    # =========================================================================
+    ServiceSpec(
+        category="Driver Monitoring, Timing & Diagnostics",
+        name="clocksd",
+        slug="clocksd",
+        stock_path="system/clocksd/clocksd.cc",
+        port_path="android_native/cpp/core/clocks_service.hpp + pipeline.cpp::thread_clocksd",
+        parity_note="Exact 1 Hz CLOCK_BOOTTIME / CLOCK_MONOTONIC / CLOCK_MONOTONIC_RAW / CLOCK_REALTIME + ARM64 cntpct_el0 / 19200 modem uptime",
+        items=[
+            SpecItem("STATE", "ClocksMsg {boot_time_nanos, monotonic_nanos, monotonic_raw_nanos, wall_time_nanos, modem_uptime_millis}", "ClocksMsg + ServiceBus::clocks (service_bus.hpp)", "done", "Published @ 1 Hz"),
+            SpecItem("FUNC", "ClocksService::{read_clock_ns, read_arm_cntpct_ms, sample} + thread_clocksd", "clocks_service.hpp + pipeline.cpp", "done", "Unit & NDK arm64 verified"),
+        ],
+    ),
+
+    # =========================================================================
+    # 21. UBLOXD (BINARY UBX FRAMING & MULTI-GNSS DECODER)
+    # =========================================================================
+    ServiceSpec(
+        category="Driver Monitoring, Timing & Diagnostics",
+        name="ubloxd",
+        slug="ubloxd",
+        stock_path="system/ubloxd/{ublox_msg.h, ublox_msg.cc, ubx.ksy, gps.ksy, glonass.ksy}",
+        port_path="android_native/cpp/core/ublox_service.hpp + pipeline.cpp::thread_ubloxd",
+        parity_note="Zero-dependency C++23 UBX binary parser: Fletcher-8 resync, NAV-PVT, RXM-RAWX, RXM-SFRBX (GPS SF1-3 + GLONASS S1-5), NAV-SAT, MON-HW/HW2",
+        items=[
+            SpecItem("MACRO", "PREAMBLE=0xB5 0x62, HEADER=6B, CHECKSUM=2B, GPS_PI=3.1415926535898, GLONASS_URA_LOOKUP[16]", "ublox::k* + kGlonassUra (ublox_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("STATE", "UbloxMsgParser stream buffer + GPS subframe 1-3 & GLONASS string 1-5 reassembly maps", "UbloxMsgParser + UbloxRawMsg (ublox_service.hpp, service_bus.hpp)", "done", "Wired to pandad PigeonUbx"),
+            SpecItem("FUNC", "ubx_add_checksum / build_ubx_mga_ini_time_utc / UbloxMsgParser::{add_data, feed_chunk, gen_msg}", "ublox_service.hpp + thread_ubloxd -> bus_.gps_location", "done", "Garbage-prefix resync verified"),
+            SpecItem("FUNC", "parse_nav_pvt (0x0107), parse_rxm_rawx (0x0215), parse_rxm_sfrbx (0x0213 GPS+GLONASS), parse_nav_sat (0x0135), parse_mon_hw/hw2 (0x0A09/0B)", "UbloxMsgParser::parse_* (ublox_service.hpp)", "done", "Exact wire structs static_assert"),
+        ],
+    ),
+
+    # =========================================================================
+    # 22. PROCLOGD (LINUX /PROC CPU, MEM & THREAD PROFILER)
+    # =========================================================================
+    ServiceSpec(
+        category="Driver Monitoring, Timing & Diagnostics",
+        name="proclogd",
+        slug="proclogd",
+        stock_path="system/proclogd/{proclog.h, proclog.cc}",
+        port_path="android_native/cpp/core/system_services.hpp + pipeline.cpp::thread_proclogd",
+        parity_note="Exact /proc/stat, /proc/meminfo, /proc/pid/stat (handles spaces/parens), cmdline parser + Android SELinux-safe sampler",
+        items=[
+            SpecItem("STATE", "ProcLogMsg {self_pid, self_num_threads, cpu_count, self_cpu_user/sys, rss/vms, mem_total/free/avail/cached}", "ProcLogMsg + ServiceBus::proc_log (service_bus.hpp)", "done", "Published @ 0.5 Hz"),
+            SpecItem("FUNC", "Parser::{cpuTimes, memInfo, procStat, cmdline} + ProcLogService::sample", "ProcLogService::* + thread_proclogd (system_services.hpp)", "done", "Verified on Ubuntu & NDK"),
+        ],
+    ),
+
+    # =========================================================================
+    # 23. DELETER (STORAGE QUOTA CLEANER)
+    # =========================================================================
+    ServiceSpec(
+        category="Driver Monitoring, Timing & Diagnostics",
+        name="deleter",
+        slug="deleter",
+        stock_path="selfdrive/loggerd/deleter.py",
+        port_path="android_native/cpp/core/system_services.hpp + pipeline.cpp::thread_proclogd",
+        parity_note="Exact 5 GB / 10% quota cleanup, .lock skip, oldest-first & boot/crash-last ordering verified on real temp dirs",
+        items=[
+            SpecItem("MACRO", "MIN_BYTES = 5 GiB, MIN_PERCENT = 10%, DELETE_LAST = ['boot', 'crash']", "DeleterService::{kMinBytes, kMinPercent, is_delete_last}", "done", "Exact stock constants"),
+            SpecItem("FUNC", "get_available_bytes / get_available_percent / listdir_by_creation / has_lock_file / deleter_thread step", "DeleterService::* (system_services.hpp)", "done", "Temp-dir lock/order test passing"),
         ],
     ),
 ]
@@ -746,16 +831,17 @@ def generate_port_progress_md() -> str:
         "",
         "## Verified Benchmarks & Parity Tests",
         "",
-        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all **14** supervised threads incl. `pandad` & native AAudio `soundd` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
-        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 22/22 Passing)**:",
+        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all **18** supervised threads incl. `pandad`, `soundd`, `dmonitoringd`, `clocksd`, `ubloxd`, `proclogd` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
+        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 25/25 Passing)**:",
         "  - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)",
         "  - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `5.77e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)",
         "  - `android_native/tests/run_panda_parity.py`: **3 / 3 PASS** (CAN 2.0 & CAN-FD pack/unpack `0/4375` byte diffs vs `panda/__init__.py`, `health_t` v14 + `can_health_t` v5 + `PandaDaemon` + `ControlsManager` Panda safety mismatch / relay / USB / CAN Error priority + `boardd` helpers)",
+        "  - `android_native/tests/run_dm_ublox_system_parity.py`: **3 / 3 PASS** (`dmonitoringd` 500-step trace `4.996e-16` max diff, `0/500` event/mode mismatches + 39-float DM parser; `ubloxd` UBX resync + `NAV-PVT`/`RXM-RAWX`/`MON-HW`/`MGA-INI-TIME`; `clocksd` + `deleter` + `proclogd`)",
         "  - `android_native/tests/run_gap_closure_parity.py`: **PASS** (all 30 closed core-service gaps: CRC8/16, `safety.h` rx/addr/longitudinal/interceptor/pcm/relay/`ALT_EXP_*`, all `94/94` `StockEventName`, live `state_control()`→`CarControlMsg`, `PowerMonitoring::legacy_*`, `camera_math` helpers, `Panda`/`Pigeon` APIs)",
         "  - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.116 ms` + `LongitudinalMpc` N=12 `0.080 ms` ACC/lead0/blended + `uiPlan`)",
         "  - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF incl. `handle_gps()` + `handle_gnss()` + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)",
         "  - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)",
-        "- **Independent AST/C++ Gap Audit (`android_native/tools/scan_stock_gaps.py`)**: **`15/44`** stock `process_config.py` entries ported, **`94/94`** stock `EventName` entries ported (`0` missing), **`30/31`** deep-audit core items wired (only intentionally blank `vehicle_can` remains). Full report: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md).",
+        "- **Independent AST/C++ Gap Audit (`android_native/tools/scan_stock_gaps.py`)**: **`20/44`** stock `process_config.py` entries ported, **`94/94`** stock `EventName` entries ported (`0` missing), **`30/31`** deep-audit core items wired (only intentionally blank `vehicle_can` remains). Full report: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md).",
         "- **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16 + comma BLACK_PANDA)**:",
         "  - **Live 14-Thread Supervision**: ALL 14 threads (`thermald`, `pandad`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, `soundd`, `ui`) + `lp_managerd` verified green with `rst:0`",
         "  - **Live Panda USB**: Connected via Android `UsbManager` one-time FD + native Linux `usbdevfs` (`BLACK_PANDA`, `fw=DEV-30b661db-DEBUG`, `pkt_ver=(14,4,5)`, `SILENT -> NO_OUTPUT(19)`, 2 Hz heartbeat, 100 Hz CAN RX, live `CAN Error: Check Connections` banner when no car is connected, clean hot-unplug/replug recovery)",
@@ -787,7 +873,7 @@ def main():
         make_badge_svg("functions", f"{fd}/{fd+fp+ft} ({100.0*fd/(fd+fp+ft):.0f}%)", "#2ea043")
     )
     (DOCS_DIR / "badge-parity.svg").write_text(
-        make_badge_svg("parity tests", "22/22 passing", "#2ea043")
+        make_badge_svg("parity tests", "25/25 passing", "#2ea043")
     )
     (DOCS_DIR / "badge-perf.svg").write_text(
         make_badge_svg("POCO X6 5G", "20.0 Hz · 0 drops · <3ms UI", "#2ea043")

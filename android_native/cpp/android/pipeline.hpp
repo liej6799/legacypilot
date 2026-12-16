@@ -11,7 +11,9 @@
 #include <string>
 #include <vector>
 
+#include "../core/clocks_service.hpp"
 #include "../core/controls_service.hpp"
+#include "../core/dmonitoring_service.hpp"
 #include "../core/driving_engine.hpp"
 #include "../core/intrinsic_calibrator.hpp"
 #include "../core/location_service.hpp"
@@ -21,8 +23,10 @@
 #include "../core/process_manager.hpp"
 #include "../core/radar_service.hpp"
 #include "../core/service_bus.hpp"
+#include "../core/system_services.hpp"
 #include "../core/thermal_service.hpp"
 #include "../core/torque_service.hpp"
+#include "../core/ublox_service.hpp"
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
 #include "sensor_ndk.hpp"
@@ -131,6 +135,10 @@ class NativePipeline {
   void thread_radard(ThreadContext& ctx);
   void thread_plannerd(ThreadContext& ctx);
   void thread_controlsd(ThreadContext& ctx);
+  void thread_dmonitoringd(ThreadContext& ctx);
+  void thread_clocksd(ThreadContext& ctx);
+  void thread_ubloxd(ThreadContext& ctx);
+  void thread_proclogd(ThreadContext& ctx);
   void thread_ui(ThreadContext& ctx, ANativeWindow* window, int init_w, int init_h);
 
   AAssetManager* asset_mgr_ = nullptr;

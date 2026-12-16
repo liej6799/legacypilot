@@ -293,7 +293,48 @@ struct DriverMonitoringStateMsg {
   bool face_detected = false;
   bool is_distracted = false;
   bool is_rhd = false;
+  bool is_low_std = true;
+  bool is_active_mode = true;
   float awareness_status = 1.0f;
+  float awareness_active = 1.0f;
+  float awareness_passive = 1.0f;
+  float step_change = 0.0f;
+  float pose_pitch_offset = 0.0f;
+  uint32_t pose_pitch_valid_count = 0;
+  float pose_yaw_offset = 0.0f;
+  uint32_t pose_yaw_valid_count = 0;
+  uint32_t hi_std_count = 0;
+  std::vector<uint16_t> events;
+  bool valid = false;
+};
+
+struct ClocksMsg {
+  uint64_t boot_time_nanos = 0;
+  uint64_t monotonic_nanos = 0;
+  uint64_t monotonic_raw_nanos = 0;
+  uint64_t wall_time_nanos = 0;
+  uint64_t modem_uptime_millis = 0;
+  bool valid = false;
+};
+
+struct UbloxRawMsg {
+  std::vector<uint8_t> data;
+  int64_t mono_time_ns = 0;
+  bool valid = false;
+};
+
+struct ProcLogMsg {
+  int self_pid = 0;
+  uint32_t self_num_threads = 0;
+  uint32_t cpu_count = 0;
+  double self_cpu_user_s = 0.0;
+  double self_cpu_system_s = 0.0;
+  uint64_t self_mem_rss_bytes = 0;
+  uint64_t self_mem_vms_bytes = 0;
+  uint64_t mem_total_bytes = 0;
+  uint64_t mem_free_bytes = 0;
+  uint64_t mem_available_bytes = 0;
+  uint64_t mem_cached_bytes = 0;
   bool valid = false;
 };
 
@@ -329,6 +370,7 @@ struct GpsLocationMsg {
   double latitude = 0.0;
   double longitude = 0.0;
   double altitude = 0.0;
+  double speed = 0.0;
   std::array<double, 3> v_ned{0.0, 0.0, 0.0};
   double bearing_deg = 0.0;
   double accuracy = 100.0;
@@ -603,6 +645,9 @@ struct ServiceBus {
   TopicChannel<GpsLocationMsg> gps_location;
   TopicChannel<GnssMeasurementsMsg> gnss_measurements;
   TopicChannel<DriverMonitoringStateMsg> driver_monitoring_state;
+  TopicChannel<ClocksMsg> clocks;
+  TopicChannel<UbloxRawMsg> ublox_raw;
+  TopicChannel<ProcLogMsg> proc_log;
   TopicChannel<CanBatchMsg> can_rx;
   TopicChannel<CanBatchMsg> sendcan;
   TopicChannel<ManagerStateMsg> manager_state;
@@ -629,6 +674,9 @@ struct ServiceBus {
     gps_location.wake_all();
     gnss_measurements.wake_all();
     driver_monitoring_state.wake_all();
+    clocks.wake_all();
+    ublox_raw.wake_all();
+    proc_log.wake_all();
     can_rx.wake_all();
     sendcan.wake_all();
     manager_state.wake_all();

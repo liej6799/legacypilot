@@ -32,6 +32,7 @@ def check_processes():
         "camerad", "modeld", "sensord", "ui", "locationd", "boardd",
         "calibrationd", "torqued", "controlsd", "pandad", "paramsd",
         "plannerd", "radard", "thermald", "soundd",
+        "dmonitoringd", "clocksd", "ubloxd", "proclogd", "deleter",
     }
     have = [p for p in procs if p[1] in ported]
     miss = [p for p in procs if p[1] not in ported]

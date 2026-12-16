@@ -4,12 +4,12 @@
 
 ![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)
 
-Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 18 crucial driving services is cataloged and verified below.
+Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 23 crucial driving services is cataloged and verified below.
 
-- **Macros & Constants**: `59/59` bit-exact (`0` partial, `0` remaining)
-- **State Variables & Buffers**: `38/38` bit-exact (`0` partial, `0` remaining)
-- **Functions & Solvers**: `70/70` bit-exact (`0` partial, `0` remaining)
-- **Total Tracked Items**: **`167/167` (100.0%)** bit-exact across **18** crucial services (**18/18** active, **18/18** at 100%)
+- **Macros & Constants**: `63/63` bit-exact (`0` partial, `0` remaining)
+- **State Variables & Buffers**: `42/42` bit-exact (`0` partial, `0` remaining)
+- **Functions & Solvers**: `77/77` bit-exact (`0` partial, `0` remaining)
+- **Total Tracked Items**: **`182/182` (100.0%)** bit-exact across **23** crucial services (**23/23** active, **23/23** at 100%)
 - **Stock `events.py` Coverage**: **`94 / 94` (100%)** stock `EventName` entries ported in [`events_table.hpp`](cpp/core/events_table.hpp).
 - **Vehicle Support**: `selfdrive/car/*`, `opendbc/can`, and OEM `safety_*.h` intentionally left blank (`SafetyMode::NoOutput`). See [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md) for the full 44-process stock matrix.
 
@@ -37,6 +37,11 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | **`paramsd`** | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#paramsd) |
 | **`torqued`** | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#torqued) |
 | **`pandad (boardd)`** | `3/3` | `2/2` | `6/6` | `11/11` | 🟢 **100%** | [Jump ↓](#pandad-boardd) |
+| **`dmonitoringd`** | `2/2` | `1/1` | `2/2` | `5/5` | 🟢 **100%** | [Jump ↓](#dmonitoringd) |
+| **`clocksd`** | `0/0` | `1/1` | `1/1` | `2/2` | 🟢 **100%** | [Jump ↓](#clocksd) |
+| **`ubloxd`** | `1/1` | `1/1` | `2/2` | `4/4` | 🟢 **100%** | [Jump ↓](#ubloxd) |
+| **`proclogd`** | `0/0` | `1/1` | `1/1` | `2/2` | 🟢 **100%** | [Jump ↓](#proclogd) |
+| **`deleter`** | `1/1` | `0/0` | `1/1` | `2/2` | 🟢 **100%** | [Jump ↓](#deleter) |
 
 ---
 
@@ -143,15 +148,15 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Stock Ubuntu Source**: `selfdrive/manager/{manager.py, process.py, process_config.py}`
 - **Native C++23 Port**: `android_native/cpp/core/{process_manager.hpp, params_store.hpp}`
-- **Audit Notes**: 14 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified live
+- **Audit Notes**: 18 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
 | `MACRO` | `MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)` | `ProcessManager period_ms=500 + per-thread watchdog_max_dt_s` | 🟢 Bit-Exact | Verified live |
 | `MACRO` | `ThreadPolicy: always_run, only_onroad, only_offroad` | `enum class ThreadPolicy (process_manager.hpp)` | 🟢 Bit-Exact | Exact policy enum |
-| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (14 threads) |
+| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (18 threads) |
 | `FUNC` | `ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}` | `ManagedThread::{start, request_stop, join, check_watchdog, status}` | 🟢 Bit-Exact | Crash & stall tests passing |
-| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{supervisor_loop, start, stop_all}` | 🟢 Bit-Exact | 14 threads registered (rst:0 live) |
+| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{supervisor_loop, start, stop_all}` | 🟢 Bit-Exact | 18 threads registered |
 | `FUNC` | `Persistent Params key-value store (atomic put/get/remove)` | `ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)` | 🟢 Bit-Exact | Suite 7 atomic rename verified |
 
 <a id="ui"></a>
@@ -167,7 +172,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib}` | `UiScreen + SettingsTab (stock_ui.hpp)` | 🟢 Bit-Exact | Live verified |
 | `FUNC` | `GlRenderer EGL window + offscreen Pbuffer context` | `GlRenderer::{init_egl, init_offscreen_pbuffer, render_camera_and_lanes}` | 🟢 Bit-Exact | Decoupled < 3 ms touch |
 | `FUNC` | `HarfBuzz OpenType GPOS kerning atlas + text layout` | `UiCanvas + bake_ui_assets.py (ui_canvas.cpp)` | 🟢 Bit-Exact | 6 stock weights baked |
-| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
+| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (18-thread 2x9 grid), DM face icon` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
 | `FUNC` | `Render uiPlan MPC trajectory path` | `thread_ui -> bus_.ui_plan -> render_camera_and_lanes (pipeline.cpp)` | 🟢 Bit-Exact | Wired to ACADOS uiPlan |
 
 <a id="soundd"></a>
@@ -386,6 +391,71 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | 0/4375 wire diffs (CAN-FD) |
 | `FUNC` | `boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat)` | `PandaDaemon + CanMonitor + std::vector<PandaDaemon> in thread_pandad` | 🟢 Bit-Exact | Live CAN timeout -> UI CAN Error |
 | `FUNC` | `boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda}` | `PandaDevice + PandaDaemon + PigeonUbx wired in thread_pandad` | 🟢 Bit-Exact | Suite 3 + gap-closure + live verified |
+
+<a id="dmonitoringd"></a>
+## 19. `dmonitoringd` — 5/5 (100%)
+
+- **Stock Ubuntu Source**: `selfdrive/legacy_monitoring/{driver_monitor.py, dmonitoringd.py}, common/stat_live.py, selfdrive/hybrid_modeld/models/dmonitoring.{h,cc}`
+- **Native C++23 Port**: `android_native/cpp/core/dmonitoring_service.hpp + pipeline.cpp::thread_dmonitoringd`
+- **Audit Notes**: 100% bit-exact vs stock driver_monitor.py (500-step trace: max awareness diff 4.996e-16, 0/500 event/mode mismatches) + 39-float DM parser
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `MACRO` | `DRIVER_MONITOR_SETTINGS (AWARENESS_TIME=35s, DISTRACTED_TIME=11s, FACE/EYE/SG/BLINK/POSE thresholds, TICI & EON DT_DMON)` | `DriverMonitorSettings (dmonitoring_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `MACRO` | `RESIZED_FOCAL=320, H=320, W=160, FULL_W=426, DM_OUTPUT_SIZE=39, DM_MODEL=320x640, tici_dm_crop` | `kDmResizedFocal..kDmFullW + DMonitoringModelParser::k* (dmonitoring_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `STATE` | `RunningStat / RunningStatFilter + DriverPose + DriverBlink + DriverStatus (awareness, active/passive, hi_stds, terminal_alert_cnt/time)` | `RunningStatFilter, DriverPose, DriverBlink, DriverStatus (dmonitoring_service.hpp)` | 🟢 Bit-Exact | Parity 4.996e-16 (500 steps) |
+| `FUNC` | `face_orientation_from_net + DriverStatus::{set_policy, get_pose, update, _set_timers, _is_driver_distracted, step_daemon}` | `dmonitoring_service.hpp + thread_dmonitoringd -> controlsd & UI` | 🟢 Bit-Exact | 0/500 event mismatches |
+| `FUNC` | `DMonitoringModelParser::{softplus, compute_crop_rect, crop_yuv, yuv_to_tensor, parse_output (39 floats)}` | `DMonitoringModelParser (dmonitoring_service.hpp)` | 🟢 Bit-Exact | Verified in DM parity suite |
+
+<a id="clocksd"></a>
+## 20. `clocksd` — 2/2 (100%)
+
+- **Stock Ubuntu Source**: `system/clocksd/clocksd.cc`
+- **Native C++23 Port**: `android_native/cpp/core/clocks_service.hpp + pipeline.cpp::thread_clocksd`
+- **Audit Notes**: Exact 1 Hz CLOCK_BOOTTIME / CLOCK_MONOTONIC / CLOCK_MONOTONIC_RAW / CLOCK_REALTIME + ARM64 cntpct_el0 / 19200 modem uptime
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `STATE` | `ClocksMsg {boot_time_nanos, monotonic_nanos, monotonic_raw_nanos, wall_time_nanos, modem_uptime_millis}` | `ClocksMsg + ServiceBus::clocks (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 1 Hz |
+| `FUNC` | `ClocksService::{read_clock_ns, read_arm_cntpct_ms, sample} + thread_clocksd` | `clocks_service.hpp + pipeline.cpp` | 🟢 Bit-Exact | Unit & NDK arm64 verified |
+
+<a id="ubloxd"></a>
+## 21. `ubloxd` — 4/4 (100%)
+
+- **Stock Ubuntu Source**: `system/ubloxd/{ublox_msg.h, ublox_msg.cc, ubx.ksy, gps.ksy, glonass.ksy}`
+- **Native C++23 Port**: `android_native/cpp/core/ublox_service.hpp + pipeline.cpp::thread_ubloxd`
+- **Audit Notes**: Zero-dependency C++23 UBX binary parser: Fletcher-8 resync, NAV-PVT, RXM-RAWX, RXM-SFRBX (GPS SF1-3 + GLONASS S1-5), NAV-SAT, MON-HW/HW2
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `MACRO` | `PREAMBLE=0xB5 0x62, HEADER=6B, CHECKSUM=2B, GPS_PI=3.1415926535898, GLONASS_URA_LOOKUP[16]` | `ublox::k* + kGlonassUra (ublox_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `STATE` | `UbloxMsgParser stream buffer + GPS subframe 1-3 & GLONASS string 1-5 reassembly maps` | `UbloxMsgParser + UbloxRawMsg (ublox_service.hpp, service_bus.hpp)` | 🟢 Bit-Exact | Wired to pandad PigeonUbx |
+| `FUNC` | `ubx_add_checksum / build_ubx_mga_ini_time_utc / UbloxMsgParser::{add_data, feed_chunk, gen_msg}` | `ublox_service.hpp + thread_ubloxd -> bus_.gps_location` | 🟢 Bit-Exact | Garbage-prefix resync verified |
+| `FUNC` | `parse_nav_pvt (0x0107), parse_rxm_rawx (0x0215), parse_rxm_sfrbx (0x0213 GPS+GLONASS), parse_nav_sat (0x0135), parse_mon_hw/hw2 (0x0A09/0B)` | `UbloxMsgParser::parse_* (ublox_service.hpp)` | 🟢 Bit-Exact | Exact wire structs static_assert |
+
+<a id="proclogd"></a>
+## 22. `proclogd` — 2/2 (100%)
+
+- **Stock Ubuntu Source**: `system/proclogd/{proclog.h, proclog.cc}`
+- **Native C++23 Port**: `android_native/cpp/core/system_services.hpp + pipeline.cpp::thread_proclogd`
+- **Audit Notes**: Exact /proc/stat, /proc/meminfo, /proc/pid/stat (handles spaces/parens), cmdline parser + Android SELinux-safe sampler
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `STATE` | `ProcLogMsg {self_pid, self_num_threads, cpu_count, self_cpu_user/sys, rss/vms, mem_total/free/avail/cached}` | `ProcLogMsg + ServiceBus::proc_log (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 0.5 Hz |
+| `FUNC` | `Parser::{cpuTimes, memInfo, procStat, cmdline} + ProcLogService::sample` | `ProcLogService::* + thread_proclogd (system_services.hpp)` | 🟢 Bit-Exact | Verified on Ubuntu & NDK |
+
+<a id="deleter"></a>
+## 23. `deleter` — 2/2 (100%)
+
+- **Stock Ubuntu Source**: `selfdrive/loggerd/deleter.py`
+- **Native C++23 Port**: `android_native/cpp/core/system_services.hpp + pipeline.cpp::thread_proclogd`
+- **Audit Notes**: Exact 5 GB / 10% quota cleanup, .lock skip, oldest-first & boot/crash-last ordering verified on real temp dirs
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `MACRO` | `MIN_BYTES = 5 GiB, MIN_PERCENT = 10%, DELETE_LAST = ['boot', 'crash']` | `DeleterService::{kMinBytes, kMinPercent, is_delete_last}` | 🟢 Bit-Exact | Exact stock constants |
+| `FUNC` | `get_available_bytes / get_available_percent / listdir_by_creation / has_lock_file / deleter_thread step` | `DeleterService::* (system_services.hpp)` | 🟢 Bit-Exact | Temp-dir lock/order test passing |
 
 ---
 
