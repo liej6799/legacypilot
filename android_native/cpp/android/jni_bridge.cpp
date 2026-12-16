@@ -94,6 +94,21 @@ Java_com_legacypilot_nativeapp_MainActivity_nativeOnPandaUsbDetached(
 }
 
 JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnGpsLocation(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle,
+    jdouble lat, jdouble lon, jdouble alt,
+    jdouble vn, jdouble ve, jdouble vd,
+    jdouble bearing_deg, jdouble acc, jdouble v_acc,
+    jdouble spd_acc, jdouble brg_acc, jint flags, jlong unix_ts_ms) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) {
+    pipe->on_gps_location(lat, lon, alt, vn, ve, vd, bearing_deg, acc, v_acc,
+                          spd_acc, brg_acc, static_cast<uint32_t>(flags),
+                          static_cast<int64_t>(unix_ts_ms));
+  }
+}
+
+JNIEXPORT void JNICALL
 Java_com_legacypilot_nativeapp_MainActivity_nativeDestroy(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
   auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);

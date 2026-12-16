@@ -3,14 +3,60 @@
 #include <chrono>
 #include <cstdint>
 #include <thread>
+#include <vector>
+
+#if defined(__linux__) || defined(__ANDROID__)
+#include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
+#endif
 
 #include "service_bus.hpp"
 
 namespace lp {
 
 // ---------------------------------------------------------------------------
-// Exact C++23 port of stock common/realtime.py::Ratekeeper
+// Exact C++23 port of stock common/realtime.py:
+//   DT_CTRL, DT_MDL, set_core_affinity, set_realtime_priority,
+//   config_realtime_process, Ratekeeper
 // ---------------------------------------------------------------------------
+inline constexpr double kDtCtrlS = 0.01;
+inline constexpr double kDtMdlS = 0.05;
+
+inline bool set_core_affinity(const std::vector<int>& cores) noexcept {
+#if defined(__linux__) || defined(__ANDROID__)
+  if (cores.empty()) return false;
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  for (int c : cores) {
+    if (c >= 0 && c < CPU_SETSIZE) CPU_SET(c, &set);
+  }
+  return ::sched_setaffinity(0, sizeof(set), &set) == 0;
+#else
+  (void)cores;
+  return false;
+#endif
+}
+
+inline bool set_realtime_priority(int level) noexcept {
+#if defined(__linux__) || defined(__ANDROID__)
+  struct sched_param sp{};
+  sp.sched_priority = level;
+  if (::sched_setscheduler(0, SCHED_FIFO, &sp) == 0) {
+    return true;
+  }
+  // Non-root Android fallback: highest allowed nice priority
+  return ::setpriority(PRIO_PROCESS, 0, -8) == 0;
+#else
+  (void)level;
+  return false;
+#endif
+}
+
+inline void config_realtime_process(const std::vector<int>& cores, int priority) noexcept {
+  (void)set_core_affinity(cores);
+  (void)set_realtime_priority(priority);
+}
 class Ratekeeper {
  public:
   explicit Ratekeeper(double rate_hz, double print_delay_threshold_s = 0.0) noexcept

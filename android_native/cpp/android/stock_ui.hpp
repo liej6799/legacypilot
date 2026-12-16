@@ -11,6 +11,7 @@
 #include "../core/intrinsic_calibrator.hpp"
 #include "../core/live_calibration.hpp"
 #include "../core/model_output.hpp"
+#include "../core/params_store.hpp"
 #include "../core/service_bus.hpp"
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
@@ -181,6 +182,7 @@ class StockUi {
   bool sidebar_visible_ = false;
   bool cam_dropdown_open_ = false;
   bool intr_dropdown_open_ = false;
+  bool dmonitoring_active_ = false;
   bool show_board_guide_ = false;
   bool show_calib_desc_ = true;
 

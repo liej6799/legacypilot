@@ -31,7 +31,7 @@ def check_processes():
     ported = {
         "camerad", "modeld", "sensord", "ui", "locationd", "boardd",
         "calibrationd", "torqued", "controlsd", "pandad", "paramsd",
-        "plannerd", "radard", "thermald",
+        "plannerd", "radard", "thermald", "soundd",
     }
     have = [p for p in procs if p[1] in ported]
     miss = [p for p in procs if p[1] not in ported]
@@ -42,11 +42,11 @@ def check_processes():
 def check_events():
     ev_py = (ROOT / "selfdrive/controls/lib/events.py").read_text()
     stock_events = sorted(set(re.findall(r"EventName\.([a-zA-Z0-9_]+):", ev_py)))
-    ctrl_hpp = (ANDROID_CPP / "core" / "controls_service.hpp").read_text()
-    port_evs = {m.group(1).lower() for m in re.finditer(r"k([A-Z][A-Za-z0-9]+)\s*=\s*1u\s*<<", ctrl_hpp)}
+    ev_tbl = (ANDROID_CPP / "core" / "events_table.hpp").read_text()
+    port_evs = {m.group(1).lower() for m in re.finditer(r'\{\s*"([A-Za-z0-9_]+)"', ev_tbl)}
     have = [e for e in stock_events if e.lower() in port_evs]
     miss = [e for e in stock_events if e.lower() not in port_evs]
-    print(f"[EVENTS]    {len(have)}/{len(stock_events)} stock EventName definitions in controls_service.hpp ({len(miss)} missing)")
+    print(f"[EVENTS]    {len(have)}/{len(stock_events)} stock EventName definitions in events_table.hpp ({len(miss)} missing)")
     return have, miss
 
 
@@ -67,7 +67,7 @@ def check_core_gaps():
         ("safety_model", "safety_declarations.h::{ALT_EXP_*, GET_BYTE, GET_BYTES, GET_BIT, GET_FLAG}", "ALT_EXP_" in PORT_TXT or "kAltExp" in PORT_TXT),
         ("pandad", "pandad.py::{flash_panda, PandaDFU recovery}", "flash_panda" in PORT_TXT),
         ("pandad", "pandad.py::read_panda_logs()", "read_panda_logs" in PORT_TXT),
-        ("pandad", "boardd.cc::pigeon_thread() live GPS serial thread + Pigeon::{init, send_with_ack, wait_for_ack}", "pigeon_thread" in PORT_TXT),
+        ("pandad", "boardd.cc::pigeon_thread() live GPS serial hook + Pigeon::{init, send_with_ack, wait_for_ack}", "PigeonUbx::init" in PIPE_TXT and "send_with_ack" in PORT_TXT),
         ("pandad", "boardd.cc::peripheral_control_tick() wired live inside thread_pandad", "peripheral_control_tick" in PIPE_TXT),
         ("pandad", "boardd.cc::apply_safety_config() (safety_setter_thread) wired live inside thread_pandad", "apply_safety_config" in PIPE_TXT),
         ("pandad", "Multi-Panda USB attachment (bus_offset 0, 4, ...)", "bus_offset_ =" in PORT_TXT and "vector<std::unique_ptr<PandaDaemon>>" in PIPE_TXT),

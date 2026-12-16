@@ -84,6 +84,7 @@ add_library(legacypilot_native SHARED
     ../core/thneed_runner.cpp
     camera_ndk.cpp
     sensor_ndk.cpp
+    sound_ndk.cpp
     gl_renderer.cpp
     ui_canvas.cpp
     stock_ui.cpp
@@ -119,6 +120,7 @@ find_library(GLES3_LIB GLESv3)
 find_library(CAMERA2NDK_LIB camera2ndk)
 find_library(MEDIANDK_LIB mediandk)
 find_library(JNIGRAPHICS_LIB jnigraphics)
+find_library(AAUDIO_LIB aaudio)
 find_library(DL_LIB dl)
 
 target_link_libraries(legacypilot_native PRIVATE
@@ -135,6 +137,7 @@ target_link_libraries(legacypilot_native PRIVATE
     ${CAMERA2NDK_LIB}
     ${MEDIANDK_LIB}
     ${JNIGRAPHICS_LIB}
+    ${AAUDIO_LIB}
     ${DL_LIB}
     m
 )

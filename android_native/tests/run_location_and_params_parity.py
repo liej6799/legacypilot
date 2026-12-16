@@ -88,6 +88,24 @@ int main() {
   std::printf("LOCATIOND_GPS gps_ok=%d geodetic=[%.4f,%.4f,%.1f]\n",
               llk.gps_ok ? 1 : 0, llk.position_geodetic[0], llk.position_geodetic[1], llk.position_geodetic[2]);
 
+  // Verify handle_gnss() + observation_timings_invalid_reset() + critical_services_valid() + configure_gnss_source()
+  loc.configure_gnss_source(true);
+  loc.observation_timings_invalid_reset();
+  if (!loc.critical_services_valid(true, true)) return 10;
+  lp::GnssMeasurementsMsg gnss{};
+  gnss.meas_time_ns = 6000000000LL;  // 6.0 s
+  gnss.pos_ecef = {llk.position_ecef[0], llk.position_ecef[1], llk.position_ecef[2]};
+  gnss.pos_ecef_std = {2.5, 2.5, 2.5};
+  gnss.vel_ecef = {1.0, 0.0, 0.0};
+  gnss.vel_ecef_std = {0.3, 0.3, 0.3};
+  gnss.pos_valid = true;
+  gnss.vel_valid = true;
+  loc.handle_gnss(6.0, gnss);
+  llk = loc.build_live_location(6.0);
+  if (!llk.gps_ok || !std::isfinite(llk.position_ecef[0])) return 11;
+  std::printf("LOCATIOND_GNSS gps_ok=%d ecef=[%.1f,%.1f,%.1f]\n",
+              llk.gps_ok ? 1 : 0, llk.position_ecef[0], llk.position_ecef[1], llk.position_ecef[2]);
+
   // === 2) Verify ParamsLearnerService (9-state Rednose CarKalman EKF) ===
   lp::VehicleModelParams vmp{};
   vmp.mass = 1600.0;

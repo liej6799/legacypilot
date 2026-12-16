@@ -444,6 +444,52 @@ class LocalizerService {
     kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_VEL, {ecef_vel}, {ecef_vel_R});
   }
 
+  // Exact stock selfdrive/locationd/locationd.cc:407-470 handle_gnss() (laikad GnssMeasurements)
+  void handle_gnss(double current_time, const GnssMeasurementsMsg& log, double gps_time_offset = 0.0) {
+    if (!log.pos_valid || !log.vel_valid) {
+      determine_gps_mode(current_time);
+      return;
+    }
+    const double sensor_time = static_cast<double>(log.meas_time_ns) * 1e-9 - gps_time_offset;
+    const Eigen::Vector3d ecef_pos(log.pos_ecef[0], log.pos_ecef[1], log.pos_ecef[2]);
+    const Eigen::Vector3d ecef_vel(log.vel_ecef[0], log.vel_ecef[1], log.vel_ecef[2]);
+    if (!ecef_pos.allFinite() || !ecef_vel.allFinite() ||
+        log.pos_ecef_std[0] <= 0.0 || log.pos_ecef_std[0] >= kSaneGpsUncertainty ||
+        log.vel_ecef_std[0] <= 0.0 || ecef_vel.norm() > kTransSanityCheck) {
+      determine_gps_mode(current_time);
+      return;
+    }
+
+    gps_mode_ = true;
+    const ECEF fix_e{ecef_pos(0), ecef_pos(1), ecef_pos(2)};
+    converter_ = std::make_unique<LocalCoord>(ecef2geodetic(fix_e));
+
+    const MatrixXdr ecef_pos_R = Eigen::Vector3d::Constant(std::pow(log.pos_ecef_std[0], 2)).asDiagonal();
+    const MatrixXdr ecef_vel_R = Eigen::Vector3d::Constant(std::pow(log.vel_ecef_std[0], 2)).asDiagonal();
+
+    const Eigen::VectorXd x = kf_->get_x();
+    const double gps_est_error =
+        (x.segment<STATE_ECEF_POS_LEN>(STATE_ECEF_POS_START) - ecef_pos).norm();
+    if (gps_est_error > 100.0) {
+      const Eigen::VectorXd init_q = x.segment<STATE_ECEF_ORIENTATION_LEN>(STATE_ECEF_ORIENTATION_START);
+      reset_kalman_from_gps(sensor_time, init_q, ecef_pos, ecef_vel, ecef_pos_R, ecef_vel_R);
+    }
+    last_gps_msg_ = sensor_time;
+    kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_POS, {ecef_pos}, {ecef_pos_R});
+    kf_->predict_and_observe(sensor_time, OBSERVATION_ECEF_VEL, {ecef_vel}, {ecef_vel_R});
+  }
+
+  // Exact stock locationd.cc helpers: observation_timings_invalid_reset, critical_services_valid, configure_gnss_source
+  void observation_timings_invalid_reset() noexcept { observation_timings_invalid_ = false; }
+
+  bool critical_services_valid(bool imu_valid, bool cam_odo_valid) const noexcept {
+    return imu_valid && cam_odo_valid && are_inputs_ok();
+  }
+
+  void configure_gnss_source(bool use_gnss_measurements) noexcept {
+    use_gnss_measurements_ = use_gnss_measurements;
+  }
+
   Eigen::VectorXd state() const { return kf_->get_x(); }
 
  private:
@@ -493,6 +539,7 @@ class LocalizerService {
   bool standstill_ = true;
   bool device_fell_ = false;
   bool observation_timings_invalid_ = false;
+  bool use_gnss_measurements_ = false;
   double car_speed_ = 0.0;
   double last_reset_time_ = NAN;
   double first_valid_log_time_ = NAN;

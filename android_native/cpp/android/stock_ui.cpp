@@ -375,15 +375,17 @@ void StockUi::draw_onroad_hud(const UiRect& cam_rect, float s, double time_sec,
   const bool ctrl_alert = (!temp_alert && controls.valid && controls.alert_size != AlertSize::None && !controls.alert_text1.empty());
   const bool any_alert = temp_alert || ctrl_alert;
 
-  // 7) Bottom-left Driver Monitoring face icon (stock onroad.cc:439 hides bottom icons while an alert is active)
+  // 7) Bottom-left Driver Monitoring face icon (driven by live dmonitoring state when available)
   if (!any_alert) {
     const float dm_cx = settings_.is_rhd ? (cam_rect.right() - margin - btn_sz * 0.5f)
                                          : (cam_rect.x + margin + btn_sz * 0.5f);
     const float dm_cy = cam_rect.bottom() - margin - btn_sz * 0.5f;
-    canvas_.fill_circle(dm_cx, dm_cy, btn_sz * 0.5f, UiColor::rgba8(0, 0, 0, 70));
+    const UiColor dm_bg = dmonitoring_active_ ? UiColor::rgba8(0, 140, 60, 140)
+                                              : UiColor::rgba8(0, 0, 0, 70);
+    canvas_.fill_circle(dm_cx, dm_cy, btn_sz * 0.5f, dm_bg);
     canvas_.draw_texture(tex_driver_face_,
                          {dm_cx - img_sz * 0.5f, dm_cy - img_sz * 0.5f, img_sz, img_sz},
-                         kColWhite.with_alpha(0.35f));
+                         kColWhite.with_alpha(dmonitoring_active_ ? 0.95f : 0.35f));
   }
 
   // 8) Exact stock OnroadAlerts driven by controlsd (selfdrive/ui/qt/onroad.cc:143-198)
@@ -512,15 +514,34 @@ void StockUi::draw_offroad_home(int fb_w, int fb_h, float s, const HudMetrics& h
                     settings_.experimental_mode ? "EXPERIMENTAL MODE ON" : "CHILL MODE ON",
                     kColBlack, TextAlign::Left, true);
 
-  // Ready to Drive card
+  // Ready to Drive / Offroad Alerts card (reads live ParamsStore Offroad_* alerts from thermald)
   const UiRect setup_card{exp_btn.x, exp_btn.bottom() + gap, right_w, body_h - exp_btn.h - gap};
   canvas_.fill_rounded_rect(setup_card, 10.0f * s, kColCardBg);
-  canvas_.draw_text(FontStyle::InterMedium, 54.0f * s, setup_card.x + 48.0f * s, setup_card.y + 84.0f * s,
-                    "Ready to Drive", kColWhite, TextAlign::Left, true);
-  canvas_.draw_text(FontStyle::InterRegular, 34.0f * s, setup_card.x + 48.0f * s, setup_card.y + 168.0f * s,
-                    "Zero-copy GPU inference & lane lines", UiColor::hex(0xB8B8B8), TextAlign::Left, true);
-  canvas_.draw_text(FontStyle::InterRegular, 34.0f * s, setup_card.x + 48.0f * s, setup_card.y + 216.0f * s,
-                    "running natively in NDK C++23.", UiColor::hex(0xB8B8B8), TextAlign::Left, true);
+  std::string offroad_banner;
+  if (!params_path_.empty()) {
+    const size_t slash = params_path_.find_last_of('/');
+    const std::string pdir = (slash != std::string::npos) ? (params_path_.substr(0, slash) + "/params") : "";
+    if (!pdir.empty()) {
+      ParamsStore ps_ro(pdir);
+      if (auto v = ps_ro.get("Offroad_TemperatureTooHigh"); v && !v->empty()) {
+        offroad_banner = "Offroad_TemperatureTooHigh: " + *v;
+      } else if (auto v2 = ps_ro.get("Offroad_StorageMissing"); v2 && !v2->empty()) {
+        offroad_banner = "Offroad_StorageMissing: " + *v2;
+      }
+    }
+  }
+  if (!offroad_banner.empty()) {
+    const UiRect ab{setup_card.x + 32.0f * s, setup_card.y + 32.0f * s, setup_card.w - 64.0f * s, 96.0f * s};
+    canvas_.fill_rounded_rect(ab, 14.0f * s, kColDanger);
+    canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 30.0f * s, ab, offroad_banner, kColWhite, TextAlign::Center);
+  } else {
+    canvas_.draw_text(FontStyle::InterMedium, 54.0f * s, setup_card.x + 48.0f * s, setup_card.y + 84.0f * s,
+                      "Ready to Drive", kColWhite, TextAlign::Left, true);
+    canvas_.draw_text(FontStyle::InterRegular, 34.0f * s, setup_card.x + 48.0f * s, setup_card.y + 168.0f * s,
+                      "Zero-copy GPU inference & lane lines", UiColor::hex(0xB8B8B8), TextAlign::Left, true);
+    canvas_.draw_text(FontStyle::InterRegular, 34.0f * s, setup_card.x + 48.0f * s, setup_card.y + 216.0f * s,
+                      "running natively in NDK C++23.", UiColor::hex(0xB8B8B8), TextAlign::Left, true);
+  }
 
   const UiRect start_btn{setup_card.x + 48.0f * s, setup_card.bottom() - 150.0f * s,
                          setup_card.w - 96.0f * s, 105.0f * s};

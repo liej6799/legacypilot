@@ -26,6 +26,7 @@
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
 #include "sensor_ndk.hpp"
+#include "sound_ndk.hpp"
 #include "stock_ui.hpp"
 
 namespace lp {
@@ -104,6 +105,11 @@ class NativePipeline {
   void on_touch(int action, float x, float y);
   void on_panda_usb_attached(int fd, std::string serial, uint16_t vid, uint16_t pid);
   void on_panda_usb_detached();
+  void on_gps_location(double lat, double lon, double alt,
+                       double vn, double ve, double vd,
+                       double bearing_deg, double accuracy, double v_acc,
+                       double speed_acc, double bearing_acc,
+                       uint32_t flags, int64_t unix_ts_ms);
   void stop();
 
  private:
@@ -114,6 +120,7 @@ class NativePipeline {
   // Managed thread entry points (each supervised by ProcessManager / managerd)
   void thread_thermald(ThreadContext& ctx);
   void thread_pandad(ThreadContext& ctx);
+  void thread_soundd(ThreadContext& ctx);
   void thread_sensord(ThreadContext& ctx);
   void thread_camerad(ThreadContext& ctx);
   void thread_modeld(ThreadContext& ctx);

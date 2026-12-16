@@ -45,6 +45,31 @@ enum class AlertSize : int {
   Full = 3,
 };
 
+enum class AudibleAlert : uint8_t {
+  None = 0,
+  Engage = 1,
+  Disengage = 2,
+  Refuse = 3,
+  WarningSoft = 4,
+  WarningImmediate = 5,
+  Prompt = 6,
+  PromptRepeat = 7,
+  PromptSingle = 8,
+};
+
+enum class VisualAlert : uint8_t {
+  None = 0,
+  Fcw = 1,
+  SteerRequired = 2,
+  BrakePressed = 3,
+  WrongGear = 4,
+  SeatbeltUnlatched = 5,
+  SpeedTooHigh = 6,
+  Ldw = 7,
+  Prompt = 8,
+  PromptRepeat = 9,
+};
+
 enum class LaneChangeState : int {
   Off = 0,
   PreLaneChange = 1,
@@ -227,10 +252,48 @@ struct ControlsStateMsg {
   double curvature = 0.0;
   AlertStatus alert_status = AlertStatus::Normal;
   AlertSize alert_size = AlertSize::None;
+  AudibleAlert audible_alert = AudibleAlert::None;
+  VisualAlert visual_alert = VisualAlert::None;
+  double alert_rate = 0.0;
   std::string alert_text1;
   std::string alert_text2;
+  double distance_traveled_m = 0.0;
   std::string safety_mode_name = "NO_OUTPUT (Blank Vehicle)";
   std::string fault_summary = "OK";
+  bool valid = false;
+};
+
+struct CarControlMsg {
+  bool enabled = false;
+  bool lat_active = false;
+  bool long_active = false;
+  double steer = 0.0;
+  double steering_angle_deg = 0.0;
+  double curvature = 0.0;
+  double accel = 0.0;
+  double long_control_state = 0.0;
+  bool left_lane_depart = false;
+  bool right_lane_depart = false;
+  AudibleAlert audible_alert = AudibleAlert::None;
+  VisualAlert visual_alert = VisualAlert::None;
+  bool valid = false;
+};
+
+struct GnssMeasurementsMsg {
+  int64_t meas_time_ns = 0;
+  std::array<double, 3> pos_ecef{0.0, 0.0, 0.0};
+  std::array<double, 3> pos_ecef_std{100.0, 100.0, 100.0};
+  bool pos_valid = false;
+  std::array<double, 3> vel_ecef{0.0, 0.0, 0.0};
+  std::array<double, 3> vel_ecef_std{10.0, 10.0, 10.0};
+  bool vel_valid = false;
+};
+
+struct DriverMonitoringStateMsg {
+  bool face_detected = false;
+  bool is_distracted = false;
+  bool is_rhd = false;
+  float awareness_status = 1.0f;
   bool valid = false;
 };
 
@@ -529,6 +592,7 @@ struct ServiceBus {
   TopicChannel<LongitudinalPlanMsg> longitudinal_plan;
   TopicChannel<UiPlanMsg> ui_plan;
   TopicChannel<ControlsStateMsg> controls_state;
+  TopicChannel<CarControlMsg> car_control;
   TopicChannel<DeviceStateMsg> device_state;
   TopicChannel<ImuSensorMsg> imu_sensor;
   TopicChannel<LiveLocationKalmanMsg> live_location_kalman;
@@ -537,6 +601,8 @@ struct ServiceBus {
   TopicChannel<PandaStateMsg> panda_state;
   TopicChannel<PeripheralStateMsg> peripheral_state;
   TopicChannel<GpsLocationMsg> gps_location;
+  TopicChannel<GnssMeasurementsMsg> gnss_measurements;
+  TopicChannel<DriverMonitoringStateMsg> driver_monitoring_state;
   TopicChannel<CanBatchMsg> can_rx;
   TopicChannel<CanBatchMsg> sendcan;
   TopicChannel<ManagerStateMsg> manager_state;
@@ -552,6 +618,7 @@ struct ServiceBus {
     longitudinal_plan.wake_all();
     ui_plan.wake_all();
     controls_state.wake_all();
+    car_control.wake_all();
     device_state.wake_all();
     imu_sensor.wake_all();
     live_location_kalman.wake_all();
@@ -560,6 +627,8 @@ struct ServiceBus {
     panda_state.wake_all();
     peripheral_state.wake_all();
     gps_location.wake_all();
+    gnss_measurements.wake_all();
+    driver_monitoring_state.wake_all();
     can_rx.wake_all();
     sendcan.wake_all();
     manager_state.wake_all();

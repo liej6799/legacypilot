@@ -214,6 +214,7 @@ class PowerMonitoring {
   static constexpr double kMinOnTimeS = 3600.0;
   static constexpr double kDelayShutdownTimeS = 300.0;
   static constexpr double kVoltageShutdownMinOffroadTimeS = 60.0;
+  static constexpr int kPandaStatesTimeout = 1000;  // stock thermald.py PANDA_STATES_TIMEOUT (ms)
 
   explicit PowerMonitoring(double initial_capacity_uwh = 0.0) noexcept {
     car_battery_capacity_uwh_ = std::max(kCarBatteryCapacityUwh / 10.0, initial_capacity_uwh);
@@ -289,6 +290,20 @@ class PowerMonitoring {
     shutdown |= force_power_down;
     shutdown &= (started_seen || (now_s > kMinOnTimeS));
     return shutdown;
+  }
+
+  // Exact stock power_monitoring.py legacy EON/C2 charging & shutdown checks
+  bool legacy_should_disable_charging(bool ignition, bool in_car, double offroad_time_s) const noexcept {
+    if (ignition || !in_car) return false;
+    return (car_voltage_mv_ < kVbattPauseCharging * 1e3 && offroad_time_s > kVoltageShutdownMinOffroadTimeS) ||
+           (car_voltage_instant_mv_ < kVbattInstantPauseCharging * 1e3) ||
+           (car_battery_capacity_uwh_ <= 0.0);
+  }
+
+  bool legacy_should_shutdown(bool ignition, bool in_car, double offroad_time_s,
+                              bool started_seen, double now_s) const noexcept {
+    return should_shutdown(ignition, in_car, offroad_time_s >= 0.0 ? std::make_optional(now_s - offroad_time_s) : std::nullopt,
+                           started_seen, now_s, false, false);
   }
 
  private:

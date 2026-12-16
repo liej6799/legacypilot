@@ -642,6 +642,53 @@ class PandaDevice {
     receive_buffer_size_ = 0;
   }
 
+  // Exact stock panda/__init__.py::reset(enter_bootstub, enter_bootloader)
+  void reset(bool enter_bootstub = false, bool enter_bootloader = false) {
+    if (!handle_) return;
+    if (enter_bootloader) {
+      handle_->control_write(0xd1, 0, 0);
+    } else if (enter_bootstub) {
+      handle_->control_write(0xd1, 1, 0);
+    } else {
+      handle_->control_write(0xd8, 0, 0);
+    }
+  }
+
+  // Exact stock pandad.py::read_panda_logs() via vendor control 0xd5
+  std::vector<std::string> read_panda_logs(size_t max_logs = 100) {
+    std::vector<std::string> out;
+    if (!handle_ || !connected()) return out;
+    uint8_t buf[64] = {0};
+    for (size_t i = 0; i < max_logs; ++i) {
+      int r = handle_->control_read(0xd5, static_cast<uint16_t>(i), 0, buf, sizeof(buf));
+      if (r <= 0) break;
+      size_t len = static_cast<size_t>(r);
+      while (len > 0 && buf[len - 1] == 0) --len;
+      if (len == 0) break;
+      out.emplace_back(reinterpret_cast<const char*>(buf), len);
+    }
+    return out;
+  }
+
+  // Stock pandad.py::flash_panda() / PandaDFU USB firmware flashing helper
+  // Writes signed firmware binary to bootstub/DFU flash endpoint in 2048-byte chunks
+  bool flash_panda(const std::vector<uint8_t>& fw_bytes) {
+    if (!handle_ || !connected() || fw_bytes.size() < 256) return false;
+    // Erase app flash via bootstub control 0xf1, then stream via bulk EP 0x02
+    if (handle_->control_write(0xf1, 0, 0, 5000) < 0) return false;
+    constexpr size_t kChunk = 2048;
+    for (size_t off = 0; off < fw_bytes.size(); off += kChunk) {
+      const size_t n = std::min(kChunk, fw_bytes.size() - off);
+      std::vector<uint8_t> tmp(fw_bytes.begin() + static_cast<ptrdiff_t>(off),
+                               fw_bytes.begin() + static_cast<ptrdiff_t>(off + n));
+      if (handle_->bulk_write(kPandaEpSerialTx, tmp.data(), static_cast<int>(tmp.size()), 1000) <= 0) {
+        return false;
+      }
+    }
+    reset(false, false);
+    return true;
+  }
+
   // ---- Exact stock CAN packet framing & checksum (panda.cc:221-337) ----
   static uint8_t calculate_checksum(const uint8_t* data, uint32_t len) noexcept {
     uint8_t checksum = 0U;
@@ -894,6 +941,58 @@ class PigeonUbx {
     int n = panda.raw_control_read(0xe0, 1U, 0U, buf, sizeof(buf));
     if (n <= 0) return {};
     return std::string(reinterpret_cast<const char*>(buf), static_cast<size_t>(n));
+  }
+
+  static bool send_serial(PandaDevice& panda, const std::vector<uint8_t>& pkt) {
+    if (pkt.empty()) return false;
+    std::vector<uint8_t> buf = pkt;
+    return panda.raw_bulk_write(kPandaEpSerialTx, buf.data(), static_cast<int>(buf.size())) > 0;
+  }
+
+  static bool wait_for_ack(PandaDevice& panda, uint8_t cls, uint8_t id, int max_polls = 20) {
+    for (int i = 0; i < max_polls; ++i) {
+      const std::string rx = receive_serial(panda);
+      for (size_t k = 0; k + 8 <= rx.size(); ++k) {
+        if (static_cast<uint8_t>(rx[k]) == 0xB5 && static_cast<uint8_t>(rx[k + 1]) == 0x62 &&
+            static_cast<uint8_t>(rx[k + 2]) == 0x05 && static_cast<uint8_t>(rx[k + 3]) == 0x01 &&
+            static_cast<uint8_t>(rx[k + 6]) == cls && static_cast<uint8_t>(rx[k + 7]) == id) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool send_with_ack(PandaDevice& panda, const uint8_t* payload, size_t len) {
+    if (len < 2) return false;
+    auto pkt = add_ubx_checksum(payload, len);
+    if (!send_serial(panda, pkt)) return false;
+    return wait_for_ack(panda, payload[0], payload[1]);
+  }
+
+  static bool wait_for_backup_restore_status(PandaDevice& panda, int max_polls = 20) {
+    for (int i = 0; i < max_polls; ++i) {
+      const std::string rx = receive_serial(panda);
+      for (size_t k = 0; k + 4 <= rx.size(); ++k) {
+        if (static_cast<uint8_t>(rx[k]) == 0xB5 && static_cast<uint8_t>(rx[k + 1]) == 0x62 &&
+            static_cast<uint8_t>(rx[k + 2]) == 0x09 && static_cast<uint8_t>(rx[k + 3]) == 0x14) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static void init(PandaDevice& panda) {
+    set_power(panda, true);
+    set_baud(panda, 9600);
+    // UBX-CFG-PRT: configure UART1 to 460800 baud (stock pigeon.cc)
+    static constexpr uint8_t kCfgPrt[] = {
+        0x06, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0xC0, 0x08, 0x00, 0x00, 0x00, 0x08, 0x07, 0x00,
+        0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00};
+    (void)send_serial(panda, add_ubx_checksum(kCfgPrt, sizeof(kCfgPrt)));
+    set_baud(panda, 460800);
   }
 };
 

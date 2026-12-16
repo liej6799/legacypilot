@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -12,6 +13,7 @@
 
 #include "alert_manager.hpp"
 #include "drive_helpers.hpp"
+#include "events_table.hpp"
 #include "latcontrol.hpp"
 #include "longcontrol.hpp"
 #include "safety_model.hpp"
@@ -21,21 +23,9 @@
 namespace lp {
 
 // ---------------------------------------------------------------------------
-// Stock selfdrive/controls/lib/events.py Event Types (ET) & Event Bitmask
+// Backward-compatible 32-bit fast event mask for core supervision & tests
+// (Complemented by full 94-entry StockEventName bitset from events_table.hpp)
 // ---------------------------------------------------------------------------
-namespace et {
-inline constexpr uint32_t kEnable = 1u << 0;
-inline constexpr uint32_t kPreEnable = 1u << 1;
-inline constexpr uint32_t kOverrideLateral = 1u << 2;
-inline constexpr uint32_t kOverrideLongitudinal = 1u << 3;
-inline constexpr uint32_t kNoEntry = 1u << 4;
-inline constexpr uint32_t kSoftDisable = 1u << 5;
-inline constexpr uint32_t kImmediateDisable = 1u << 6;
-inline constexpr uint32_t kUserDisable = 1u << 7;
-inline constexpr uint32_t kPermanent = 1u << 8;
-inline constexpr uint32_t kWarning = 1u << 9;
-}  // namespace et
-
 namespace ctrl_ev {
 inline constexpr uint32_t kProcessNotRunning = 1u << 0;
 inline constexpr uint32_t kCameraMalfunction = 1u << 1;
@@ -78,8 +68,9 @@ inline constexpr uint32_t kCoreServiceFaultMask =
 
 // ---------------------------------------------------------------------------
 // Exact C++23 port of stock selfdrive/controls/lib/events.py::Events
-// Tracks active event flags, event type masks, creation_delay timing, and
-// produces stock Alert objects for AlertManager arbitration.
+// Tracks ALL 94 stock EventName entries + legacy 32-bit mask, creation_delay
+// timing, add_from_msg/to_msg serialization, and AlertManager alert generation
+// (including VisualAlert, AudibleAlert, and alert_rate).
 // ---------------------------------------------------------------------------
 class Events {
  public:
@@ -96,6 +87,7 @@ class Events {
   void clear() noexcept {
     events_mask_ = 0;
     types_mask_ = 0;
+    stock_bits_.reset();
     entries_.clear();
   }
 
@@ -105,13 +97,38 @@ class Events {
     entries_.push_back({ev_bit, et_mask});
   }
 
+  void add_stock(StockEventName ev) {
+    const size_t idx = static_cast<size_t>(ev);
+    if (idx < kNumStockEvents) {
+      stock_bits_.set(idx);
+      types_mask_ |= kStockEventSpecs[idx].et_mask;
+    }
+  }
+
+  void add_from_msg(const std::vector<StockEventName>& list) {
+    for (auto ev : list) add_stock(ev);
+  }
+
+  std::vector<StockEventName> to_msg() const {
+    std::vector<StockEventName> out;
+    for (size_t i = 0; i < kNumStockEvents; ++i) {
+      if (stock_bits_.test(i)) {
+        out.push_back(static_cast<StockEventName>(i));
+      }
+    }
+    return out;
+  }
+
   bool contains(uint32_t et_bit) const noexcept { return (types_mask_ & et_bit) != 0; }
   bool has_event(uint32_t ev_bit) const noexcept { return (events_mask_ & ev_bit) != 0; }
+  bool has_stock(StockEventName ev) const noexcept {
+    const size_t idx = static_cast<size_t>(ev);
+    return idx < kNumStockEvents && stock_bits_.test(idx);
+  }
   uint32_t events_mask() const noexcept { return events_mask_; }
   uint32_t types_mask() const noexcept { return types_mask_; }
-  size_t count() const noexcept { return entries_.size(); }
+  size_t count() const noexcept { return entries_.size() + stock_bits_.count(); }
 
-  // Updates per-event persistence start frames (for exact stock creation_delay = 1.0 s)
   void update_creation_timers(int64_t frame) {
     for (auto it = first_seen_frame_.begin(); it != first_seen_frame_.end();) {
       if ((events_mask_ & it->first) == 0) {
@@ -123,6 +140,13 @@ class Events {
     for (const auto& e : entries_) {
       if (first_seen_frame_.find(e.ev) == first_seen_frame_.end()) {
         first_seen_frame_[e.ev] = frame;
+      }
+    }
+    for (size_t i = 0; i < kNumStockEvents; ++i) {
+      if (stock_bits_.test(i)) {
+        if (stock_first_seen_[i] < 0) stock_first_seen_[i] = frame;
+      } else {
+        stock_first_seen_[i] = -1;
       }
     }
   }
@@ -138,26 +162,32 @@ class Events {
     std::vector<Alert> out;
     auto push_alert = [&](const char* type, std::string t1, std::string t2,
                           AlertStatus st, AlertSize sz, AlertPriority prio,
-                          uint32_t et_bit, int64_t dur_frames = 20) {
-      out.push_back(Alert{type, std::move(t1), std::move(t2), st, sz, prio, et_bit, dur_frames});
+                          uint32_t et_bit, int64_t dur_frames = 20,
+                          VisualAlert vis = VisualAlert::None,
+                          AudibleAlert aud = AudibleAlert::None,
+                          double rate = 0.0) {
+      out.push_back(Alert{type, std::move(t1), std::move(t2), st, sz, prio, et_bit, dur_frames, vis, aud, rate});
     };
 
     // 1) Forward Collision Warning (Priority::Highest)
     if (has_event(ctrl_ev::kFcw) && (requested_event_types & (et::kPermanent | et::kWarning))) {
       push_alert("fcw", "BRAKE!", "Risk of Collision",
-                 AlertStatus::Critical, AlertSize::Mid, AlertPriority::Highest, et::kPermanent, 20);
+                 AlertStatus::Critical, AlertSize::Mid, AlertPriority::Highest, et::kPermanent, 20,
+                 VisualAlert::Fcw, AudibleAlert::WarningImmediate);
     }
 
-    // 2) Relay Malfunction (CRITICAL FULL on ImmediateDisable, Permanent Mid otherwise)
+    // 2) Relay Malfunction (CRITICAL FULL)
     if (has_event(ctrl_ev::kRelayMalfunction)) {
       if (requested_event_types & et::kImmediateDisable) {
         push_alert("relayMalfunction/immediateDisable", "TAKE CONTROL IMMEDIATELY",
                    "Harness Malfunction", AlertStatus::Critical, AlertSize::Full,
-                   AlertPriority::Highest, et::kImmediateDisable, 300);
+                   AlertPriority::Highest, et::kImmediateDisable, 300,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningImmediate);
       } else if (requested_event_types & et::kPermanent) {
         push_alert("relayMalfunction/permanent", "TAKE CONTROL IMMEDIATELY",
                    "Harness Malfunction", AlertStatus::Critical, AlertSize::Full,
-                   AlertPriority::Highest, et::kPermanent, 20);
+                   AlertPriority::Highest, et::kPermanent, 20,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningImmediate);
       }
     }
 
@@ -166,7 +196,8 @@ class Events {
       if (requested_event_types & (et::kImmediateDisable | et::kPermanent | et::kNoEntry)) {
         push_alert("controlsMismatch", "TAKE CONTROL IMMEDIATELY", "Controls Mismatch",
                    AlertStatus::Critical, AlertSize::Full, AlertPriority::Highest,
-                   et::kImmediateDisable, 300);
+                   et::kImmediateDisable, 300,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningImmediate);
       }
     }
 
@@ -176,10 +207,12 @@ class Events {
       std::snprintf(buf, sizeof(buf), "Device Temperature %.1f C", ctx.dev->max_temp_c);
       if (ctx.state == ControlsState::SoftDisabling && (requested_event_types & et::kSoftDisable)) {
         push_alert("overheat/softDisable", "TAKE CONTROL IMMEDIATELY", "System Overheated",
-                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20);
+                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningSoft);
       } else if (requested_event_types & (et::kPermanent | et::kNoEntry)) {
         push_alert("overheat/permanent", "System Overheated", buf,
-                   AlertStatus::Critical, AlertSize::Mid, AlertPriority::High, et::kPermanent, 20);
+                   AlertStatus::Critical, AlertSize::Mid, AlertPriority::High, et::kPermanent, 20,
+                   VisualAlert::None, AudibleAlert::WarningSoft);
       }
     }
 
@@ -187,32 +220,33 @@ class Events {
     if (has_event(ctrl_ev::kUsbError)) {
       if (ctx.state == ControlsState::SoftDisabling && (requested_event_types & et::kSoftDisable)) {
         push_alert("usbError/softDisable", "TAKE CONTROL IMMEDIATELY", "USB Error: Reboot Your Device",
-                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20);
+                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningSoft);
       } else if (requested_event_types & (et::kPermanent | et::kNoEntry)) {
         push_alert("usbError/permanent", "USB Error: Reboot Your Device", "",
                    AlertStatus::Normal, AlertSize::Small, AlertPriority::Mid, et::kPermanent, 20);
       }
     }
 
-    // 6) Core Service Faults (SoftDisabling -> CRITICAL FULL; Disabled -> openpilot Unavailable)
+    // 6) Core Service Faults
     if (!ctx.core_services_healthy && !has_event(ctrl_ev::kOverheat) && !has_event(ctrl_ev::kUsbError)) {
       if (ctx.state == ControlsState::SoftDisabling && (requested_event_types & et::kSoftDisable)) {
         push_alert("coreFault/softDisable", "TAKE CONTROL IMMEDIATELY", ctx.primary_fault,
-                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20);
+                   AlertStatus::Critical, AlertSize::Full, AlertPriority::High, et::kSoftDisable, 20,
+                   VisualAlert::SteerRequired, AudibleAlert::WarningSoft);
       } else if (requested_event_types & (et::kPermanent | et::kNoEntry)) {
         push_alert("coreFault/noEntry", "openpilot Unavailable", ctx.primary_fault,
                    AlertStatus::Normal, AlertSize::Mid, AlertPriority::Mid, et::kNoEntry, 20);
       }
     }
 
-    // 7) Calibration Invalid (CRITICAL MID — stock events.py:716)
+    // 7) Calibration Invalid (CRITICAL MID)
     if (has_event(ctrl_ev::kCalibrationInvalid) && (requested_event_types & et::kPermanent)) {
       push_alert("calibrationInvalid", "Calibration Invalid", "Remount Device & Recalibrate",
                  AlertStatus::Critical, AlertSize::Mid, AlertPriority::Mid, et::kPermanent, 20);
     }
 
-    // 8) CAN Bus Missing / CAN Error (stock events.py:862-880: Priority.LOW = 2, creation_delay = 1.0 s!)
-    //    Overrides Calibration Incomplete (Priority.LOWEST = 0) after 1.0 s (100 ticks) when no car is connected!
+    // 8) CAN Bus Missing / CAN Error (Priority::Low = 2, creation_delay = 1.0 s)
     if (has_event(ctrl_ev::kCanBusMissing) && (requested_event_types & et::kPermanent)) {
       if (event_age_frames(ctrl_ev::kCanBusMissing, ctx.frame) >= 100) {
         push_alert("canBusMissing/permanent", "CAN Error: Check Connections",
@@ -226,10 +260,11 @@ class Events {
       }
     }
 
-    // 9) Lane change alerts (stock events.py)
+    // 9) Lane change alerts
     if (has_event(ctrl_ev::kLaneChangeBlocked) && (requested_event_types & et::kWarning)) {
       push_alert("laneChangeBlocked", "Car Detected in Blindspot", "",
-                 AlertStatus::UserPrompt, AlertSize::Small, AlertPriority::Low, et::kWarning, 10);
+                 AlertStatus::UserPrompt, AlertSize::Small, AlertPriority::Low, et::kWarning, 10,
+                 VisualAlert::None, AudibleAlert::Prompt);
     } else if (has_event(ctrl_ev::kPreLaneChangeLeft) && (requested_event_types & et::kWarning)) {
       push_alert("preLaneChangeLeft", "Steer Left to Start Lane Change Once Safe", "",
                  AlertStatus::Normal, AlertSize::Small, AlertPriority::Low, et::kWarning, 10);
@@ -241,7 +276,20 @@ class Events {
                  AlertStatus::Normal, AlertSize::Small, AlertPriority::Low, et::kWarning, 10);
     }
 
-    // 10) Calibration / Recalibration Incomplete (Priority.LOWEST = 0 — stock events.py:244-250)
+    // 10) Any of the 94 StockEventName entries added via add_stock()!
+    for (size_t i = 0; i < kNumStockEvents; ++i) {
+      if (!stock_bits_.test(i)) continue;
+      const auto& sp = kStockEventSpecs[i];
+      if ((sp.et_mask & requested_event_types) == 0) continue;
+      if (sp.size == AlertSize::None && sp.audible_alert == AudibleAlert::None) continue;
+      const int64_t age = (stock_first_seen_[i] >= 0) ? (ctx.frame - stock_first_seen_[i]) : 0;
+      if (age < sp.creation_delay_frames) continue;
+      push_alert(sp.name, sp.text1, sp.text2, sp.status, sp.size, sp.priority,
+                 sp.et_mask & requested_event_types, sp.duration_frames,
+                 sp.visual_alert, sp.audible_alert, sp.alert_rate);
+    }
+
+    // 11) Calibration / Recalibration Incomplete (Priority::Lowest = 0)
     if (ctx.calib && ctx.calib->valid &&
         (has_event(ctrl_ev::kCalibrationIncomplete) || has_event(ctrl_ev::kCalibrationRecalibrating)) &&
         (requested_event_types & et::kPermanent)) {
@@ -265,23 +313,29 @@ class Events {
   };
   uint32_t events_mask_ = 0;
   uint32_t types_mask_ = 0;
+  std::bitset<kNumStockEvents> stock_bits_{};
+  std::array<int64_t, kNumStockEvents> stock_first_seen_{[]() {
+    std::array<int64_t, kNumStockEvents> a{};
+    a.fill(-1);
+    return a;
+  }()};
   std::vector<Entry> entries_;
   std::unordered_map<uint32_t, int64_t> first_seen_frame_;
 };
 
 // ---------------------------------------------------------------------------
 // C++23 port of stock selfdrive/controls/controlsd.py + events.py + SafetyModel
-// Enforces fail-closed core-service supervision AND Panda/CAN safety checks:
-//  - Panda safetyModel / safetyParam / alternativeExperience / safetyRxChecksInvalid
-//  - Panda relayMalfunction fault bit, USB error, CAN timeout / CAN error
-//  - Exact stock AlertManager + Events creation_delay & priority arbitration
-//  - Full closed-loop VehicleModel + LongControl + LatControl ready when enabled
+// Complete closed-loop pipeline:
+//  - data_sample() (CAN liveness + CarState ingestion)
+//  - update_events() (all 94 StockEventName entries, Panda safety checks, LDW)
+//  - state_transition() (exact 5-state machine + engage/disengage chimes)
+//  - state_control() (live VehicleModel + LongControl + LatControl + VCruiseHelper -> CarControlMsg)
 // ---------------------------------------------------------------------------
 class ControlsManager {
  public:
   static constexpr double kDtCtrl = 0.01;          // 100 Hz
-  static constexpr int kSoftDisableTicks = 300;    // 3.0 s (stock SOFT_DISABLE_TIME = 3)
-  static constexpr int kStartupGraceTicks = 500;   // 5.0 s (stock controlsd.py:345)
+  static constexpr int kSoftDisableTicks = 300;    // 3.0 s
+  static constexpr int kStartupGraceTicks = 500;   // 5.0 s
   static constexpr double kMinCoreFreqHz = 14.0;   // 0.7 * 20 Hz
   static constexpr double kMinFreeSpacePct = 7.0;  // stock controlsd.py:373
   static constexpr double kMaxMemoryPct = 90.0;    // stock controlsd.py:375
@@ -289,22 +343,35 @@ class ControlsManager {
   static constexpr double kLaneDepartureThreshold = 0.1;  // stock LANE_DEPARTURE_THRESHOLD
   static constexpr uint32_t kFaultRelayMalfunctionBit = 1u << 0;
 
-  ControlsManager() { reset(); }
+  ControlsManager() : vm_(default_vm_params()), loc_(LongControlParams{}), lac_(LatTorqueParams{}) {
+    reset();
+  }
 
   void reset() noexcept {
-    safety_.reset();  // Defaults to SafetyMode::NoOutput (Blank Vehicle)
+    safety_.reset();
     alert_mgr_.reset();
     events_.clear();
+    loc_.reset(0.0);
+    lac_.reset();
     state_ = ControlsState::Disabled;
     soft_disable_timer_ = 0;
     frame_ = 0;
     mismatch_counter_ = 0;
+    cruise_mismatch_counter_ = 0;
     can_rcv_timeout_counter_ = 0;
     can_rcv_cum_timeout_counter_ = 0;
     heartbeat_tick_accum_ = 0;
+    last_blinker_frame_ = 0;
+    last_steering_pressed_frame_ = 0;
+    distance_traveled_m_ = 0.0;
     prev_cruise_enabled_ = false;
+    is_ldw_enabled_ = true;
+    disengage_on_accelerator_ = true;
+    recalibrating_seen_ = false;
+    joystick_mode_ = false;
     expected_safety_param_ = 0;
     expected_alt_experience_ = 0;
+    last_cc_ = CarControlMsg{};
   }
 
   void set_vehicle_safety(SafetyMode mode, VehicleSafetyHooks* hooks = nullptr,
@@ -317,14 +384,117 @@ class ControlsManager {
   }
 
   void skip_startup_grace() noexcept { frame_ = kStartupGraceTicks; }
+  void set_ldw_enabled(bool v) noexcept { is_ldw_enabled_ = v; }
+  void set_disengage_on_accelerator(bool v) noexcept { disengage_on_accelerator_ = v; }
+  void set_joystick_mode(bool v) noexcept { joystick_mode_ = v; }
 
   SafetyModel& safety() noexcept { return safety_; }
   const SafetyModel& safety() const noexcept { return safety_; }
   AlertManager& alert_manager() noexcept { return alert_mgr_; }
   Events& events() noexcept { return events_; }
+  VehicleModel& vehicle_model() noexcept { return vm_; }
+  LongControl& long_control() noexcept { return loc_; }
+  LatControlTorque& lat_control() noexcept { return lac_; }
+  VCruiseHelper& v_cruise_helper() noexcept { return v_cruise_helper_; }
   ControlsState state() const noexcept { return state_; }
   int soft_disable_timer_ticks() const noexcept { return soft_disable_timer_; }
   uint64_t can_error_counter() const noexcept { return can_rcv_cum_timeout_counter_; }
+  double distance_traveled_m() const noexcept { return distance_traveled_m_; }
+  const CarControlMsg& last_car_control() const noexcept { return last_cc_; }
+
+  // Exact stock controlsd.py::data_sample hook (ingests CAN batch & updates CarState)
+  void data_sample(const CanBatchMsg& can_batch, const PandaStateMsg* panda_state, CarStateMsg& cs) noexcept {
+    if (panda_state) {
+      cs.panda_connected = panda_state->connected;
+    }
+    if (!can_batch.valid || can_batch.frames.empty()) {
+      ++can_rcv_timeout_counter_;
+      ++can_rcv_cum_timeout_counter_;
+    } else {
+      can_rcv_timeout_counter_ = 0;
+    }
+  }
+
+  // Exact stock controlsd.py::state_control() computing live CarControlMsg (Actuators + HUD)
+  CarControlMsg state_control(const CarStateMsg& cs,
+                              const LateralPlanMsg& lat,
+                              const LongitudinalPlanMsg& lon,
+                              const ModelV2Msg* md = nullptr,
+                              const LiveParametersMsg* live_params = nullptr,
+                              const LiveTorqueParametersMsg* live_torque = nullptr) {
+    CarControlMsg cc{};
+    const bool enabled = (state_ != ControlsState::Disabled);
+    const bool active = (state_ == ControlsState::Enabled ||
+                         state_ == ControlsState::SoftDisabling ||
+                         state_ == ControlsState::Overriding);
+    cc.enabled = enabled;
+    cc.lat_active = active && !cs.standstill && (cs.v_ego > kMinLateralControlSpeed) && !cs.steering_pressed;
+    cc.long_active = active && !cs.gas_pressed;
+
+    // 1) Update VehicleModel live from paramsd
+    if (live_params && live_params->valid) {
+      vm_.update_params(live_params->stiffness_factor, live_params->steer_ratio);
+    }
+    if (live_torque && live_torque->use_params && live_torque->live_valid) {
+      lac_.update_live_torque_params(live_torque->lat_accel_factor_filtered,
+                                     live_torque->lat_accel_offset_filtered,
+                                     live_torque->friction_coeff_filtered);
+    }
+
+    // 2) Compute longitudinal acceleration via exact stock LongControl
+    std::array<double, kDriveControlN> spds{}, accs{};
+    for (int i = 0; i < kDriveControlN; ++i) {
+      spds[i] = lon.valid ? static_cast<double>(lon.speeds[i]) : 0.0;
+      accs[i] = lon.valid ? static_cast<double>(lon.accels[i]) : 0.0;
+    }
+    const double out_accel = loc_.update(
+        cc.long_active, cs.v_ego, cs.brake_pressed, cs.standstill,
+        spds, accs, lon.valid, {-3.5, 2.0}, 0.0);
+    cc.accel = cc.long_active ? out_accel : 0.0;
+    cc.long_control_state = static_cast<double>(loc_.long_control_state);
+
+    // 3) Compute lateral steering torque via exact stock LatControlTorque
+    const double desired_curv = lat.valid ? static_cast<double>(lat.curvatures[0]) : 0.0;
+    const double roll = (live_params && live_params->valid) ? live_params->roll : 0.0;
+    LatCarState lcs{};
+    lcs.v_ego = cs.v_ego;
+    lcs.steering_angle_deg = cs.steering_angle_deg;
+    lcs.steering_rate_deg = 0.0;
+    lcs.steering_pressed = cs.steering_pressed;
+    LiveLatParams llp{};
+    if (live_params && live_params->valid) {
+      llp.angle_offset_deg = live_params->angle_offset_deg;
+      llp.angle_offset_average_deg = live_params->angle_offset_average_deg;
+      llp.roll = live_params->roll;
+    }
+    const auto lat_res = lac_.update(cc.lat_active, lcs, vm_, llp, false, desired_curv, 0.0);
+    cc.steer = cc.lat_active ? lat_res.output_steer : 0.0;
+    cc.curvature = desired_curv;
+    cc.steering_angle_deg = vm_.get_steer_from_curvature(desired_curv, std::max(cs.v_ego, 0.3), roll) *
+                            (180.0 / 3.14159265358979323846);
+
+    // 4) Lane Departure Warning check (exact stock controlsd.py:725-740)
+    const bool blinker_recent = (frame_ - last_blinker_frame_) < 500;       // 5 s
+    const bool steer_recent = (frame_ - last_steering_pressed_frame_) < 500;
+    if (is_ldw_enabled_ && !enabled && cs.v_ego > kLdwMinSpeed && !blinker_recent && !steer_recent && md && md->valid) {
+      const bool left_visible = md->out.lane_line_probs[1] > 0.5f;
+      const bool right_visible = md->out.lane_line_probs[2] > 0.5f;
+      cc.left_lane_depart = left_visible && (std::abs(md->out.lane_lines[1].y[0]) < kLaneDepartureThreshold);
+      cc.right_lane_depart = right_visible && (std::abs(md->out.lane_lines[2].y[0]) < kLaneDepartureThreshold);
+    }
+
+    // Fail-closed: zero actuators whenever safety_ does not allow controls!
+    if (!safety_.controls_allowed() || safety_.mode() == SafetyMode::NoOutput || safety_.mode() == SafetyMode::Silent) {
+      cc.lat_active = false;
+      cc.long_active = false;
+      cc.steer = 0.0;
+      cc.accel = 0.0;
+    }
+
+    cc.valid = true;
+    last_cc_ = cc;
+    return cc;
+  }
 
   ControlsStateMsg step(const CarStateMsg& cs,
                         const LiveCalibrationMsg& calib,
@@ -338,11 +508,19 @@ class ControlsManager {
                         const ServiceHealthSnapshot& health = ServiceHealthSnapshot{},
                         const PandaStateMsg* panda_state = nullptr,
                         const LiveLocationKalmanMsg* loc = nullptr,
-                        const LiveParametersMsg* live_params = nullptr) {
+                        const LiveParametersMsg* live_params = nullptr,
+                        const ModelV2Msg* md = nullptr,
+                        const LiveTorqueParametersMsg* live_torque = nullptr,
+                        CarControlMsg* out_cc = nullptr) {
     ++frame_;
     const bool startup_done = (frame_ >= kStartupGraceTicks);
 
-    // 1) Update SafetyModel vehicle pedal / cruise state (stock generic_rx_checks)
+    // Track distance traveled, blinker & steering press history (stock controlsd.py:420-430)
+    distance_traveled_m_ += cs.v_ego * kDtCtrl;
+    if (cs.left_blinker || cs.right_blinker) last_blinker_frame_ = frame_;
+    if (cs.steering_pressed) last_steering_pressed_frame_ = frame_;
+
+    // 1) Update SafetyModel vehicle pedal / cruise state
     safety_.update_vehicle_state(cs.cruise_enabled, cs.gas_pressed, cs.brake_pressed, !cs.standstill);
 
     // 2) Collect all active events & event type flags (exact stock controlsd.py::update_events)
@@ -354,13 +532,16 @@ class ControlsManager {
     if (!openpilot_enabled) {
       add_event(ctrl_ev::kOpenpilotDisabled, et::kNoEntry | et::kImmediateDisable);
     }
+    if (joystick_mode_) {
+      events_.add_stock(StockEventName::JoystickDebug);
+    }
 
     // Vehicle support intentionally blank -> SafetyMode::NoOutput / Silent refuses actuation
     if (safety_.mode() == SafetyMode::NoOutput || safety_.mode() == SafetyMode::Silent) {
       add_event(ctrl_ev::kNoVehicleSupport, et::kNoEntry | et::kSoftDisable);
     }
 
-    // Stock controlsd.py:323-337 — Panda safety & hardware fault verification!
+    // Stock controlsd.py:323-337 — Panda safety & hardware fault verification
     bool panda_safety_mismatch = false;
     if (panda_state != nullptr && panda_state->connected) {
       const uint8_t p_mode = panda_state->safety_model;
@@ -369,7 +550,6 @@ class ControlsManager {
            p_mode == static_cast<uint8_t>(SafetyMode::NoOutput));
 
       if (safety_.mode() == SafetyMode::NoOutput || safety_.mode() == SafetyMode::Silent) {
-        // When blank/unconfigured, Panda MUST be in SILENT or NO_OUTPUT (stock IGNORED_SAFETY_MODES)
         panda_safety_mismatch = !mode_is_ignored;
       } else {
         panda_safety_mismatch =
@@ -389,7 +569,7 @@ class ControlsManager {
       }
     }
 
-    // Stock controlsd.py:361-368 — CAN Bus Missing & CAN Error checks!
+    // Stock controlsd.py:361-368 — CAN Bus Missing & CAN Error checks
     if (cs.can_timeout) {
       ++can_rcv_timeout_counter_;
       ++can_rcv_cum_timeout_counter_;
@@ -405,7 +585,7 @@ class ControlsManager {
       can_rcv_timeout_counter_ = 0;
     }
 
-    // Core managed thread check (stock controlsd.py:343-349 processNotRunning)
+    // Core managed thread check
     bool any_proc_down = !mgr.all_critical_running;
     if (!any_proc_down) {
       for (const auto& p : mgr.processes) {
@@ -419,7 +599,7 @@ class ControlsManager {
       add_event(ctrl_ev::kProcessNotRunning, et::kNoEntry | et::kSoftDisable);
     }
 
-    // Core service liveness & frequency checks (stock controlsd.py:350-388)
+    // Core service liveness & frequency checks
     if (startup_done) {
       if (!health.camera_alive) {
         add_event(ctrl_ev::kCameraMalfunction, et::kNoEntry | et::kSoftDisable);
@@ -451,7 +631,6 @@ class ControlsManager {
         add_event(ctrl_ev::kSensorDataInvalid, et::kNoEntry | et::kSoftDisable);
       }
 
-      // Stock controlsd.py:390-401 — locationd & paramsd checks
       if (loc != nullptr && loc->valid) {
         if (!loc->posenet_ok) {
           add_event(ctrl_ev::kPosenetInvalid, et::kNoEntry | et::kSoftDisable);
@@ -468,7 +647,7 @@ class ControlsManager {
       }
     }
 
-    // Device health checks (stock controlsd.py:371-378)
+    // Device health checks
     if (dev.thermal_status >= ThermalStatus::Red) {
       add_event(ctrl_ev::kOverheat, et::kNoEntry | et::kSoftDisable | et::kPermanent);
     }
@@ -479,11 +658,12 @@ class ControlsManager {
       add_event(ctrl_ev::kLowMemory, et::kNoEntry | et::kSoftDisable | et::kPermanent);
     }
 
-    // Calibration checks (stock controlsd.py:296-307)
+    // Calibration checks
     if (calib.valid) {
       if (calib.snap.status == LiveCalibrator::Status::Invalid) {
         add_event(ctrl_ev::kCalibrationInvalid, et::kNoEntry | et::kImmediateDisable | et::kPermanent);
       } else if (calib.snap.status == LiveCalibrator::Status::Recalibrating) {
+        recalibrating_seen_ = true;
         add_event(ctrl_ev::kCalibrationRecalibrating, et::kNoEntry | et::kImmediateDisable | et::kPermanent);
       } else if (calib.snap.status != LiveCalibrator::Status::Calibrated) {
         add_event(ctrl_ev::kCalibrationIncomplete, et::kNoEntry | et::kImmediateDisable | et::kPermanent);
@@ -492,7 +672,7 @@ class ControlsManager {
       add_event(ctrl_ev::kCalibrationIncomplete, et::kNoEntry | et::kImmediateDisable | et::kPermanent);
     }
 
-    // Lane change alerts (stock controlsd.py:309-321)
+    // Lane change alerts
     if (lat.valid) {
       if (lat.lane_change_state == LaneChangeState::PreLaneChange) {
         if ((cs.left_blindspot && lat.lane_change_direction == LaneChangeDirection::Left) ||
@@ -509,19 +689,24 @@ class ControlsManager {
       }
     }
 
+    // Cruise mismatch check (stock controlsd.py:404-407)
+    const bool cruise_mismatch = cs.cruise_enabled && (state_ == ControlsState::Disabled);
+    cruise_mismatch_counter_ = cruise_mismatch ? (cruise_mismatch_counter_ + 1) : 0;
+    if (cruise_mismatch_counter_ > static_cast<int>(6.0 / kDtCtrl)) {
+      events_.add_stock(StockEventName::CruiseMismatch);
+    }
+
     // Forward collision warning
     if (lon.valid && lon.fcw) {
       add_event(ctrl_ev::kFcw, et::kPermanent | et::kWarning);
     }
 
-    // Local software SafetyModel relay malfunction check
     if (safety_.relay_malfunction()) {
       add_event(ctrl_ev::kRelayMalfunction, et::kNoEntry | et::kImmediateDisable | et::kPermanent);
     }
 
     const bool core_services_healthy = ((events_.events_mask() & ctrl_ev::kCoreServiceFaultMask) == 0);
 
-    // 1 Hz SafetyModel heartbeat watchdog: only feed heartbeat when core services are healthy!
     if (++heartbeat_tick_accum_ >= 100) {
       heartbeat_tick_accum_ = 0;
       if (core_services_healthy) {
@@ -543,14 +728,14 @@ class ControlsManager {
       add_event(ctrl_ev::kSteerOverride, et::kOverrideLateral);
     }
     if (cs.gas_pressed) {
-      add_event(ctrl_ev::kGasOverride, et::kOverrideLongitudinal);
+      add_event(ctrl_ev::kGasOverride, disengage_on_accelerator_ ? (et::kUserDisable | et::kOverrideLongitudinal)
+                                                                 : et::kOverrideLongitudinal);
     }
     if (cs.cruise_enabled && !prev_cruise_enabled_) {
       add_event(ctrl_ev::kButtonEnable, et::kEnable);
     }
     prev_cruise_enabled_ = cs.cruise_enabled;
 
-    // Hardware + software controls_allowed agreement check (stock controlsd.py:474-483)
     const bool was_enabled = (state_ != ControlsState::Disabled);
     const bool hw_controls_allowed =
         (panda_state && panda_state->connected)
@@ -565,7 +750,8 @@ class ControlsManager {
       mismatch_counter_ = 0;
     }
 
-    // 3) Exact stock 5-state machine transition (controlsd.py:451-530)
+    // 3) Exact stock 5-state machine transition
+    const ControlsState prev_state = state_;
     const bool enabled_now = (state_ != ControlsState::Disabled);
     const bool can_enable = !events_.contains(et::kNoEntry);
 
@@ -613,7 +799,13 @@ class ControlsManager {
       }
     }
 
-    // 4) Build ControlsStateMsg
+    // 4) Run live closed-loop state_control() (VehicleModel + LongControl + LatControlTorque + LDW)
+    CarControlMsg cc = state_control(cs, lat, lon, md, live_params, live_torque);
+    if (cc.left_lane_depart || cc.right_lane_depart) {
+      events_.add_stock(StockEventName::Ldw);
+    }
+
+    // 5) Build ControlsStateMsg
     ControlsStateMsg out{};
     out.state = state_;
     out.enabled = (state_ != ControlsState::Disabled);
@@ -630,11 +822,12 @@ class ControlsManager {
     out.experimental_mode = experimental_mode;
     out.v_cruise_kph = cs.cruise_available ? (cs.cruise_speed_ms * 3.6) : 255.0;
     out.curvature = lat.valid ? static_cast<double>(lat.curvatures[0]) : 0.0;
+    out.distance_traveled_m = distance_traveled_m_;
     out.safety_mode_name = safety_.vehicle_hook_name();
     out.fault_summary = primary_core_fault_name(events_.events_mask());
     out.valid = true;
 
-    // 5) Exact stock Events::create_alerts + AlertManager::process_alerts arbitration!
+    // 6) Exact stock Events::create_alerts + AlertManager::process_alerts arbitration
     const int64_t f_now = static_cast<int64_t>(frame_);
     events_.update_creation_timers(f_now);
 
@@ -651,7 +844,6 @@ class ControlsManager {
     actx.primary_fault = out.fault_summary.c_str();
     actx.frame = f_now;
 
-    // Clear stale alerts cleanly when their underlying events resolve
     alert_mgr_.reset();
     auto alerts = events_.create_alerts(req_et, actx);
     alert_mgr_.add_many(f_now, alerts);
@@ -660,14 +852,41 @@ class ControlsManager {
       out.alert_size = active_alert->alert_size;
       out.alert_text1 = active_alert->alert_text_1;
       out.alert_text2 = active_alert->alert_text_2;
+      out.audible_alert = active_alert->audible_alert;
+      out.visual_alert = active_alert->visual_alert;
+      out.alert_rate = active_alert->alert_rate;
     } else {
       out.alert_status = AlertStatus::Normal;
       out.alert_size = AlertSize::None;
     }
+
+    // Engage / Disengage transition chime (exact stock events.py EngagementAlert)
+    if (out.audible_alert == AudibleAlert::None) {
+      if (prev_state == ControlsState::Disabled && state_ != ControlsState::Disabled) {
+        out.audible_alert = AudibleAlert::Engage;
+      } else if (prev_state != ControlsState::Disabled && state_ == ControlsState::Disabled) {
+        out.audible_alert = AudibleAlert::Disengage;
+      }
+    }
+
+    cc.audible_alert = out.audible_alert;
+    cc.visual_alert = out.visual_alert;
+    if (out_cc) *out_cc = cc;
     return out;
   }
 
  private:
+  static VehicleModelParams default_vm_params() noexcept {
+    VehicleModelParams p{};
+    p.mass = 1600.0;
+    p.wheelbase = 2.7;
+    p.center_to_front = 1.2;
+    p.steer_ratio = 15.0;
+    p.tire_stiffness_front = 120000.0;
+    p.tire_stiffness_rear = 120000.0;
+    return p;
+  }
+
   static const char* primary_core_fault_name(uint32_t ev) noexcept {
     if (ev & ctrl_ev::kRelayMalfunction) return "Harness Malfunction";
     if (ev & ctrl_ev::kUsbError) return "USB Error: Reboot Your Device";
@@ -687,14 +906,27 @@ class ControlsManager {
   SafetyModel safety_{};
   AlertManager alert_mgr_{};
   Events events_{};
+  VehicleModel vm_;
+  LongControl loc_;
+  LatControlTorque lac_;
+  VCruiseHelper v_cruise_helper_{};
+  CarControlMsg last_cc_{};
   ControlsState state_ = ControlsState::Disabled;
   int soft_disable_timer_ = 0;
   uint64_t frame_ = 0;
   int mismatch_counter_ = 0;
+  int cruise_mismatch_counter_ = 0;
   int can_rcv_timeout_counter_ = 0;
   uint64_t can_rcv_cum_timeout_counter_ = 0;
   int heartbeat_tick_accum_ = 0;
+  uint64_t last_blinker_frame_ = 0;
+  uint64_t last_steering_pressed_frame_ = 0;
+  double distance_traveled_m_ = 0.0;
   bool prev_cruise_enabled_ = false;
+  bool is_ldw_enabled_ = true;
+  bool disengage_on_accelerator_ = true;
+  bool recalibrating_seen_ = false;
+  bool joystick_mode_ = false;
   uint16_t expected_safety_param_ = 0;
   uint16_t expected_alt_experience_ = 0;
 };

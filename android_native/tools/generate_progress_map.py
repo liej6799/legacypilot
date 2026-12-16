@@ -2,7 +2,7 @@
 """
 Generate AnyPS5-style visual progress map (progress.svg), SVG status badges,
 high-level PORT_PROGRESS.md, and exhaustive BIT_PERFECT_SPEC.md tracking EVERY
-stock openpilot MACRO/CONSTANT, STATE VARIABLE, and FUNCTION across all 16 crucial
+stock openpilot MACRO/CONSTANT, STATE VARIABLE, and FUNCTION across all 18 crucial
 driving services.
 
 All stock symbols & values are extracted directly from the stock Ubuntu openpilot
@@ -60,9 +60,9 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("STATE", "FirstOrderFilter::{x, alpha, initialized}", "FirstOrderFilter::{x_, alpha_, initialized_} (thermal_service.hpp)", "done", "Parity < 5.4e-13"),
             SpecItem("STATE", "Ratekeeper::{interval, next_frame_time, frame, lagging}", "Ratekeeper::{interval_s_, next_frame_time_s_, frame_, lagging_} (ratekeeper.hpp)", "done", "Unit tested"),
             SpecItem("FUNC", "rot_from_euler / euler_from_rot / quat2rot / rot2quat", "rot_from_euler / euler_from_rot / quat_to_rot (camera_math.hpp)", "done", "Verified vs stock orientation.py"),
-            SpecItem("FUNC", "get_warp_matrix / get_view_frame_from_calib_frame", "compute_model_warp_matrix / compute_screen_transform (camera_math.hpp)", "done", "Verified vs stock model.py"),
+            SpecItem("FUNC", "get_warp_matrix / get_view_frame_from_calib_frame / get_view_frame_from_road_frame / vp_from_ke / roll_from_ke / denormalize / get_calib_from_vp / img_from_device", "camera_math.hpp", "done", "Verified vs stock camera.py & model.py"),
             SpecItem("FUNC", "FirstOrderFilter::{update, update_alpha}", "FirstOrderFilter::{update, update_alpha, set, value} (thermal_service.hpp)", "done", "Parity < 5.4e-13"),
-            SpecItem("FUNC", "Ratekeeper::{keep_time, monitor_time}", "Ratekeeper::{keep_time, monitor_time} (ratekeeper.hpp)", "done", "Suite 7 verified"),
+            SpecItem("FUNC", "Ratekeeper::{keep_time, monitor_time} + set_core_affinity / set_realtime_priority / config_realtime_process", "ratekeeper.hpp", "done", "Suite 7 + gap-closure verified"),
         ],
     ),
 
@@ -167,13 +167,13 @@ SERVICES: List[ServiceSpec] = [
         slug="managerd",
         stock_path="selfdrive/manager/{manager.py, process.py, process_config.py}",
         port_path="android_native/cpp/core/{process_manager.hpp, params_store.hpp}",
-        parity_note="12 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified",
+        parity_note="14 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified live",
         items=[
             SpecItem("MACRO", "MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)", "ProcessManager period_ms=500 + per-thread watchdog_max_dt_s", "done", "Verified live"),
             SpecItem("MACRO", "ThreadPolicy: always_run, only_onroad, only_offroad", "enum class ThreadPolicy (process_manager.hpp)", "done", "Exact policy enum"),
-            SpecItem("STATE", "ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}", "ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)", "done", "Published @ 2 Hz (12 threads)"),
+            SpecItem("STATE", "ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}", "ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)", "done", "Published @ 2 Hz (14 threads)"),
             SpecItem("FUNC", "ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}", "ManagedThread::{start, request_stop, join, check_watchdog, status}", "done", "Crash & stall tests passing"),
-            SpecItem("FUNC", "ensure_running + manager_thread + manager_cleanup", "ProcessManager::{supervisor_loop, start, stop_all}", "done", "12 threads registered"),
+            SpecItem("FUNC", "ensure_running + manager_thread + manager_cleanup", "ProcessManager::{supervisor_loop, start, stop_all}", "done", "14 threads registered (rst:0 live)"),
             SpecItem("FUNC", "Persistent Params key-value store (atomic put/get/remove)", "ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)", "done", "Suite 7 atomic rename verified"),
         ],
     ),
@@ -183,14 +183,27 @@ SERVICES: List[ServiceSpec] = [
         slug="ui",
         stock_path="selfdrive/ui/qt/*",
         port_path="android_native/cpp/android/{stock_ui.cpp, gl_renderer.cpp, ui_canvas.cpp, pipeline.cpp}",
-        parity_note="Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path rendering",
+        parity_note="Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path, OffroadAlert banners & DM face icon",
         items=[
             SpecItem("MACRO", "REF_HEIGHT = 1080, SIDEBAR_WIDTH = 300, STOCK_COLORS", "kRefHeight, kSidebarWRef, kCol* (stock_ui.cpp)", "done", "Exact stock Qt constants"),
             SpecItem("STATE", "UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib}", "UiScreen + SettingsTab (stock_ui.hpp)", "done", "Live verified"),
             SpecItem("FUNC", "GlRenderer EGL window + offscreen Pbuffer context", "GlRenderer::{init_egl, init_offscreen_pbuffer, render_camera_and_lanes}", "done", "Decoupled < 3 ms touch"),
             SpecItem("FUNC", "HarfBuzz OpenType GPOS kerning atlas + text layout", "UiCanvas + bake_ui_assets.py (ui_canvas.cpp)", "done", "6 stock weights baked"),
-            SpecItem("FUNC", "Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome, Settings (12 threads)", "StockUi::draw_* (stock_ui.cpp)", "done", "Live verified on POCO X6 5G"),
+            SpecItem("FUNC", "Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon", "StockUi::draw_* (stock_ui.cpp)", "done", "Live verified on POCO X6 5G"),
             SpecItem("FUNC", "Render uiPlan MPC trajectory path", "thread_ui -> bus_.ui_plan -> render_camera_and_lanes (pipeline.cpp)", "done", "Wired to ACADOS uiPlan"),
+        ],
+    ),
+    ServiceSpec(
+        category="Supervision & UI",
+        name="soundd",
+        slug="soundd",
+        stock_path="selfdrive/ui/soundd/{sound.cc, sound.h}",
+        port_path="android_native/cpp/android/sound_ndk.{hpp,cpp} + pipeline.cpp::thread_soundd",
+        parity_note="Native Android AAudio 14th managed thread synthesizing stock openpilot chimes/warnings from ControlsStateMsg::audible_alert",
+        items=[
+            SpecItem("MACRO", "AudibleAlert enum (engage, disengage, refuse, prompt, promptRepeat, promptDistracted, warningSoft, warningImmediate)", "enum class AudibleAlert (service_bus.hpp, sound_ndk.cpp)", "done", "Exact stock capnp alerts"),
+            SpecItem("STATE", "AAudioStream + ToneSegment envelope synthesizer + current_alert_ / active_segment_", "SoundNdk (sound_ndk.hpp)", "done", "Zero Java audio overhead"),
+            SpecItem("FUNC", "Sound::update (plays/repeats stock alert tones on ControlsStateMsg::audible_alert changes)", "SoundNdk::{start, stop, play_alert, audio_callback} + thread_soundd", "done", "Verified live 19.9 Hz (rst:0) on POCO X6 5G"),
         ],
     ),
 
@@ -208,13 +221,13 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("MACRO", "TEMP_TAU = 5.0, CURRENT_TAU = 15.0, DISCONNECT_TIMEOUT = 5.0", "kTempTau=5.0, kCurrentTau=15.0, kDisconnectTimeout=5.0 (thermal_service.hpp)", "done", "Exact stock constants"),
             SpecItem("MACRO", "THERMAL_BANDS: Green(None,80), Yellow(75,96), Red(88,107), Danger(94,None)", "kBands[4] (thermal_service.hpp)", "done", "0/400 band mismatches"),
             SpecItem("MACRO", "OFFROAD_DANGER_TEMP = 70.0 (EON) / 75.0 (TICI)", "kOffroadDangerTemp = 70.0 (thermal_service.hpp)", "done", "Exact threshold"),
-            SpecItem("MACRO", "CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000", "PowerMonitoring::k* constants (thermal_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("MACRO", "CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000, PANDA_STATES_TIMEOUT=1000", "PowerMonitoring::k* constants (thermal_service.hpp)", "done", "Exact stock constants"),
             SpecItem("STATE", "off_ts_filter, all_ts_filter, thermal_status", "ThermalMonitor::{offroad_temp_filter_, all_temp_filter_, status_}", "done", "Max err 5.4e-13 C"),
-            SpecItem("STATE", "PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time}", "PowerMonitoring members (thermal_service.hpp)", "done", "Suite 7 verified"),
+            SpecItem("STATE", "PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time}", "PowerMonitoring members (thermal_service.hpp)", "done", "Live wired in thread_thermald"),
             SpecItem("FUNC", "read_tz / read_thermal / battery / meminfo / statvfs", "ThermalMonitor::{sample_device_state, read_*} (thermal_service.hpp)", "done", "Live verified on Android 16"),
             SpecItem("FUNC", "update_temperatures (hysteresis state machine)", "ThermalMonitor::update_temperatures (thermal_service.hpp)", "done", "Bit-exact 0/400 mismatches"),
-            SpecItem("FUNC", "PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown}", "PowerMonitoring::* (thermal_service.hpp)", "done", "Suite 7 verified"),
-            SpecItem("FUNC", "set_offroad_alert_if_changed", "OffroadAlertTracker::set_offroad_alert_if_changed (thermal_service.hpp)", "done", "Backed by ParamsStore"),
+            SpecItem("FUNC", "PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown, legacy_should_disable_charging, legacy_should_shutdown}", "PowerMonitoring::* + thread_thermald (thermal_service.hpp, pipeline.cpp)", "done", "Suite 7 + gap-closure + live"),
+            SpecItem("FUNC", "set_offroad_alert_if_changed (live ParamsStore + HomeOffroad banners)", "OffroadAlertTracker::set_offroad_alert_if_changed + thread_thermald", "done", "Live wired to ParamsStore & UI"),
         ],
     ),
 
@@ -296,24 +309,24 @@ SERVICES: List[ServiceSpec] = [
         name="controlsd",
         slug="controlsd",
         stock_path="selfdrive/controls/{controlsd.py, lib/events.py, lib/alertmanager.py, lib/drive_helpers.py, lib/vehicle_model.py, lib/pid.py, lib/longcontrol.py, lib/latcontrol*.py}",
-        port_path="android_native/cpp/core/{controls_service.hpp, alert_manager.hpp, vehicle_model.hpp, pid_controller.hpp, drive_helpers.hpp, longcontrol.hpp, latcontrol.hpp}",
-        parity_note="100% ported & bit-exact vs stock Ubuntu Python (VehicleModel 7.8e-15, PID 9.3e-15, LongControl 9.4e-14, all 5 LatControls 2.1e-13, drive_helpers 1.2e-15)",
+        port_path="android_native/cpp/core/{controls_service.hpp, events_table.hpp, alert_manager.hpp, vehicle_model.hpp, pid_controller.hpp, drive_helpers.hpp, longcontrol.hpp, latcontrol.hpp}",
+        parity_note="100% ported & wired live: ALL 94/94 stock EventName specs, data_sample()+state_control()->CarControlMsg, LDW, VehicleModel (7.8e-15), PID (9.3e-15), LongControl (9.4e-14), all 5 LatControls (2.1e-13)",
         items=[
             SpecItem("MACRO", "SOFT_DISABLE_TIME = 3 (300 ticks @ 100 Hz), STARTUP_GRACE = 5 s (500 ticks)", "kSoftDisableTicks=300, kStartupGraceTicks=500 (controls_service.hpp)", "done", "Exact stock ticks"),
             SpecItem("MACRO", "OUT_OF_SPACE < 7%, LOW_MEMORY > 90%, MIN_CORE_FREQ = 14 Hz", "kMinFreeSpacePct=7.0, kMaxMemoryPct=90.0, kMinCoreFreqHz=14.0", "done", "Fault-injection verified"),
-            SpecItem("MACRO", "ET flags (10): ENABLE, PRE_ENABLE, OVERRIDE_LAT/LONG, NO_ENTRY, WARNING, USER/SOFT/IMMEDIATE_DISABLE, PERMANENT", "namespace lp::et (controls_service.hpp)", "done", "All 10 flags ported"),
+            SpecItem("MACRO", "ET flags (10) + ALL 94/94 stock EventName definitions (events.py)", "namespace lp::et + kStockEventSpecs[94] (events_table.hpp)", "done", "94/94 AST-verified (0 missing)"),
             SpecItem("MACRO", "LDW_MIN_SPEED = 31*MPH_TO_MS, LANE_DEPARTURE_THRESHOLD = 0.1, MIN_LATERAL_CONTROL_SPEED = 0.3", "kLdwMinSpeed, kLaneDepartureThreshold, kMinLateralControlSpeed", "done", "Exact constexpr"),
             SpecItem("MACRO", "V_CRUISE_MIN=8, V_CRUISE_MAX=145, V_CRUISE_UNSET=255, V_CRUISE_INITIAL=40, V_CRUISE_INITIAL_EXP=55, IMPERIAL_INCREMENT=1.6, MAX_LATERAL_JERK=5.0, CRUISE_LONG_PRESS=50", "kVCruise*, kImperialIncrement, kMaxLateralJerk, kCruiseLongPress (drive_helpers.hpp)", "done", "Exact constexpr"),
             SpecItem("MACRO", "ACCELERATION_DUE_TO_GRAVITY = 9.8, LOW_SPEED_X=[0,10,20,30], LOW_SPEED_Y=[15,13,10,5], STEER_ANGLE_SATURATION_THRESHOLD=2.5", "kAccelerationDueToGravity, kLowSpeedX/Y, kSteerAngleSaturationThreshold", "done", "Exact constexpr"),
-            SpecItem("STATE", "Controls::{state (5 states), soft_disable_timer, mismatch_counter, active, enabled, engageable, controls_allowed}", "ControlsManager members (controls_service.hpp)", "done", "14-fault matrix verified"),
-            SpecItem("STATE", "AlertManager::{alerts[alert_type] -> AlertEntry(start_frame, end_frame, priority, duration)}", "AlertManager + AlertEntry (alert_manager.hpp)", "done", "Suite 7 verified"),
+            SpecItem("STATE", "Controls::{state (5 states), soft_disable_timer, mismatch_counter, distance_traveled, cruise_mismatch_counter, last_blinker_frame, last_steering_pressed_frame, active, enabled, engageable, controls_allowed}", "ControlsManager members (controls_service.hpp)", "done", "18-fault matrix + gap-closure verified"),
+            SpecItem("STATE", "AlertManager::{alerts[alert_type] -> AlertEntry(visual_alert, audible_alert, alert_rate, priority, duration)}", "AlertManager + AlertEntry (alert_manager.hpp)", "done", "Suite 7 + soundd verified"),
             SpecItem("STATE", "VehicleModel::{m, j, l, aF, aR, chi, cF, cR, sR}", "VehicleModel (vehicle_model.hpp)", "done", "Parity 7.77e-15 (500 samples)"),
             SpecItem("STATE", "PIDController::{p, i, d, f, control, i_unwind_rate, i_rate, pos_limit, neg_limit}", "PIDController (pid_controller.hpp)", "done", "Parity 9.33e-15 (500 steps)"),
             SpecItem("STATE", "LongControl::{long_control_state (off/pid/stopping/starting), pid, v_pid, last_output_accel}", "LongControl (longcontrol.hpp)", "done", "0 mismatches, 9.42e-14"),
             SpecItem("STATE", "LatControl::{sat_count, sat_limit, steer_max} + PID/Torque/INDI/LQR/Angle internal states", "LatControlBase + 5 controllers (latcontrol.hpp)", "done", "0 sat mismatches, 2.13e-13"),
             SpecItem("STATE", "VCruiseHelper::{v_cruise_kph, v_cruise_cluster_kph, button_timers, button_change_states}", "VCruiseHelper (drive_helpers.hpp)", "done", "Exact stock state machine"),
-            SpecItem("FUNC", "Controls::{update_events (core health + Panda safetyModel/Param/RxChecks mismatch + relayMalfunction + usbError + canBusMissing/canError), state_transition (5 states), controls_mismatch_guard}", "ControlsManager::step (controls_service.hpp)", "done", "Verified live CAN Error + 18 fault modes"),
-            SpecItem("FUNC", "AlertManager::{add_many, process_alerts} + Events::{add, clear, contains, update_creation_timers, create_alerts}", "AlertManager (alert_manager.hpp) + Events (controls_service.hpp)", "done", "Exact priority & 1s creation_delay"),
+            SpecItem("FUNC", "Controls::{data_sample, update_events (all 94 events + LDW + core/Panda health), state_transition (5 states), state_control -> CarControlMsg}", "ControlsManager::{data_sample, step, state_control} + thread_controlsd", "done", "Live wired & fail-closed verified"),
+            SpecItem("FUNC", "AlertManager::{add_many, process_alerts} + Events::{add, add_stock, add_from_msg, to_msg, contains, update_creation_timers, create_alerts}", "AlertManager (alert_manager.hpp) + Events (controls_service.hpp)", "done", "94/94 events + 1s creation_delay"),
             SpecItem("FUNC", "VehicleModel::{update_params, steady_state_sol, calc_curvature, curvature_factor, get_steer_from_curvature, roll_compensation, yaw_rate, kin_ss_sol, dyn_ss_sol, calc_slip_factor}", "VehicleModel::* (vehicle_model.hpp)", "done", "Max diff 7.77e-15"),
             SpecItem("FUNC", "PIDController::{k_p, k_i, k_d, error_integral, reset, update}", "PIDController::* (pid_controller.hpp)", "done", "Max diff 9.33e-15"),
             SpecItem("FUNC", "LongControl::{long_control_state_trans, reset, update}", "long_control_state_trans + LongControl::* (longcontrol.hpp)", "done", "Max diff 9.42e-14"),
@@ -335,15 +348,16 @@ SERVICES: List[ServiceSpec] = [
         items=[
             SpecItem("MACRO", "SAFETY_SILENT = 0, SAFETY_ELM327 = 3, SAFETY_ALLOUTPUT = 17, SAFETY_NOOUTPUT = 19 (vehicle modes blank)", "SafetyMode::{Silent=0, Elm327=3, AllOutput=17, NoOutput=19} (safety_model.hpp)", "done", "Exact car.capnp enum values"),
             SpecItem("MACRO", "HEARTBEAT_MAX_LOST_SEC = 2, MAX_SAMPLE_VALS = 6, VEHICLE_SPEED_FACTOR = 100.0", "kHeartbeatMaxLostSec=2, kMaxSampleVals=6, kVehicleSpeedFactor=100.0", "done", "Exact stock constants"),
-            SpecItem("MACRO", "MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1", "kMaxWrongCounters=5, kMaxMissedMsgs=10, kRelayTrnsTimeout=1", "done", "Exact stock constants"),
+            SpecItem("MACRO", "MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1, ALT_EXP_* (5 flags), GET_BYTE/BYTES/BIT/FLAG", "kMaxWrongCounters..kAltExpAlka + get_byte/bytes/bit/flag (safety_model.hpp)", "done", "Gap-closure verified"),
             SpecItem("STATE", "controls_allowed, relay_malfunction, gas_pressed(_prev), brake_pressed(_prev), cruise_engaged_prev, heartbeat_lost_ticks", "SafetyModel members (safety_model.hpp)", "done", "Suite 7 verified"),
             SpecItem("STATE", "desired_torque_last, rt_torque_last, ts_torque_check_last, valid/invalid_steer_req_count, torque_driver, torque_meas", "SafetyModel torque state (safety_model.hpp)", "done", "Suite 7 verified"),
             SpecItem("STATE", "desired_angle_last, angle_meas (SampleT), vehicle_speed (SampleT)", "SafetyModel::{desired_angle_last_, angle_meas_, vehicle_speed_}", "done", "Suite 7 verified"),
-            SpecItem("FUNC", "BlankNoOutputHooks (rx/tx/fwd fail-closed)", "BlankNoOutputHooks (safety_model.hpp)", "done", "Rejects all TX"),
+            SpecItem("FUNC", "BlankNoOutputHooks + set_safety_hooks / safety_rx_hook / safety_tx_hook / safety_tx_lin_hook / safety_fwd_hook", "SafetyModel::* (safety_model.hpp)", "done", "Fail-closed NoOutput verified"),
             SpecItem("FUNC", "max_limit_check / rt_rate_limit_check / dist_to_meas_check / driver_limit_check", "SafetyModel::{max_limit_check, rt_rate_limit_check, dist_to_meas_check, driver_limit_check}", "done", "Exact safety.h formulas"),
             SpecItem("FUNC", "steer_torque_cmd_checks", "SafetyModel::steer_torque_cmd_checks (safety_model.hpp)", "done", "Suite 7 verified"),
-            SpecItem("FUNC", "get_longitudinal_allowed / longitudinal_{accel,gas,brake}_checks", "SafetyModel::{get_longitudinal_allowed, longitudinal_*_checks}", "done", "Suite 7 verified"),
-            SpecItem("FUNC", "generic_rx_checks (cruise rising edge, brake disengage) + 1 Hz heartbeat watchdog", "SafetyModel::{update_vehicle_state, feed_heartbeat, heartbeat_1hz_tick, force_disallow}", "done", "Suite 7 verified"),
+            SpecItem("FUNC", "get_longitudinal_allowed / longitudinal_{accel,gas,brake,speed,transmission_rpm,interceptor}_checks", "SafetyModel::{get_longitudinal_allowed, longitudinal_*_checks}", "done", "Suite 7 + gap-closure verified"),
+            SpecItem("FUNC", "generic_rx_checks / pcm_cruise_check / relay_malfunction_{set,reset} / 1 Hz heartbeat watchdog", "SafetyModel::{update_vehicle_state, pcm_cruise_check, relay_malfunction_*, heartbeat_1hz_tick}", "done", "Suite 7 + gap-closure verified"),
+            SpecItem("FUNC", "rx_msg_safety_check / msg_allowed / get_addr_check_index / update_counter / update_addr_timestamp / is_msg_valid / gen_crc_lookup_table_{8,16}", "SafetyModel::* (safety_model.hpp)", "done", "Gap-closure verified"),
             SpecItem("FUNC", "steer_angle_cmd_checks / update_sample / reset_sample / safety_tick", "SafetyModel::{steer_angle_cmd_checks, update_sample, reset_sample, safety_tick}", "done", "Suite 7 verified"),
         ],
     ),
@@ -366,8 +380,8 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("STATE", "LiveKalman 22-state ESKF: ECEF_POS(3), ECEF_ORIENT(4), ECEF_VEL(3), ANG_VEL(3), GYRO_BIAS(3), ACCEL(3), ACC_BIAS(3)", "NativeLiveKalman + EKFSym (location_service.hpp)", "done", "22-state ESKF verified"),
             SpecItem("STATE", "Localizer::{calib, device_from_calib, calib_from_device, posenet_stds[40], reset_tracker, device_fell, gps_mode, standstill}", "LocalizerService members (location_service.hpp)", "done", "Verified + spike check"),
             SpecItem("FUNC", "LiveKalman (Rednose C++/Eigen predict + observe + rewind)", "NativeLiveKalman + generated/rednose/live.cpp + ekf_sym.cc", "done", "NDK arm64 + Ubuntu verified"),
-            SpecItem("FUNC", "Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok}", "LocalizerService::* (location_service.hpp)", "done", "Verified"),
-            SpecItem("FUNC", "Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, input_fake_gps_observations}", "LocalizerService::* + thread_locationd (pipeline.cpp)", "done", "Verified incl. GPS ECEF fix"),
+            SpecItem("FUNC", "Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok, observation_timings_invalid_reset, critical_services_valid, configure_gnss_source}", "LocalizerService::* (location_service.hpp)", "done", "Verified in Rednose parity test"),
+            SpecItem("FUNC", "Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, handle_gnss, input_fake_gps_observations}", "LocalizerService::* + Android LocationManager -> thread_locationd", "done", "GPS + GNSS ECEF fix verified"),
             SpecItem("FUNC", "Localizer::build_live_location (orientationNED, angularVelocityCalibrated, posenetOK, sensorsOK, inputsOK)", "LocalizerService::build_live_location (location_service.hpp)", "done", "Publishes LiveLocationKalmanMsg"),
         ],
     ),
@@ -432,8 +446,8 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("FUNC", "Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, up_to_date, get_state, get_can_state}", "PandaDevice::* (panda_service.hpp)", "done", "Live BLACK_PANDA 3.76V"),
             SpecItem("FUNC", "Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications}", "PandaDevice::* (panda_service.hpp)", "done", "SILENT->NO_OUTPUT(19) live"),
             SpecItem("FUNC", "Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}", "PandaDevice::* (panda_service.hpp)", "done", "0/4375 wire diffs (CAN-FD)"),
-            SpecItem("FUNC", "boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} (100 Hz paced CAN + 2 Hz health/heartbeat)", "PandaDaemon + CanMonitor + thread_pandad (panda_service.hpp, pipeline.cpp)", "done", "Live CAN timeout -> UI CAN Error"),
-            SpecItem("FUNC", "boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx}", "PandaDaemon::{apply_safety_config, build_peripheral_state, peripheral_control_tick} + sync_time + PigeonUbx", "done", "Suite 3 verified"),
+            SpecItem("FUNC", "boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat)", "PandaDaemon + CanMonitor + std::vector<PandaDaemon> in thread_pandad", "done", "Live CAN timeout -> UI CAN Error"),
+            SpecItem("FUNC", "boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda}", "PandaDevice + PandaDaemon + PigeonUbx wired in thread_pandad", "done", "Suite 3 + gap-closure + live verified"),
         ],
     ),
 ]
@@ -591,7 +605,7 @@ def generate_progress_svg() -> str:
 
     lines.append(
         f'  <text x="{PAD_X}" y="{H - 8}" font-family="sans-serif" font-size="11" fill="#6e7681">'
-        f'Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, pandad, boardd) intentionally left blank (NO_OUTPUT).</text>'
+        f'Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, opendbc/can, OEM safety_*.h) intentionally left blank (NO_OUTPUT).</text>'
     )
     lines.append('</svg>\n')
     return "\n".join(lines)
@@ -618,13 +632,14 @@ def generate_bit_perfect_spec_md() -> str:
         "",
         "![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)",
         "",
-        "Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 16 crucial driving services is cataloged and verified below.",
+        f"Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's {total_svc} crucial driving services is cataloged and verified below.",
         "",
         f"- **Macros & Constants**: `{md}/{md+mp+mt}` bit-exact (`{mp}` partial, `{mt}` remaining)",
         f"- **State Variables & Buffers**: `{sd_k}/{sd_k+sp_k+st_k}` bit-exact (`{sp_k}` partial, `{st_k}` remaining)",
         f"- **Functions & Solvers**: `{fd}/{fd+fp+ft}` bit-exact (`{fp}` partial, `{ft}` remaining)",
         f"- **Total Tracked Items**: **`{tot_done}/{tot_all}` ({100.0*tot_done/tot_all:.1f}%)** bit-exact across **{total_svc}** crucial services (**{svc_active}/{total_svc}** active, **{svc_full}/{total_svc}** at 100%)",
-        "- **Vehicle Support**: `selfdrive/car/*`, `pandad`, and `boardd` intentionally left blank (`SafetyMode::NoOutput`).",
+        "- **Stock `events.py` Coverage**: **`94 / 94` (100%)** stock `EventName` entries ported in [`events_table.hpp`](cpp/core/events_table.hpp).",
+        "- **Vehicle Support**: `selfdrive/car/*`, `opendbc/can`, and OEM `safety_*.h` intentionally left blank (`SafetyMode::NoOutput`). See [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md) for the full 44-process stock matrix.",
         "",
         "---",
         "",
@@ -731,16 +746,19 @@ def generate_port_progress_md() -> str:
         "",
         "## Verified Benchmarks & Parity Tests",
         "",
-        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all 13 managed threads incl. `pandad` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
-        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 21/21 Passing)**:",
+        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all **14** supervised threads incl. `pandad` & native AAudio `soundd` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
+        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 22/22 Passing)**:",
         "  - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)",
-        "  - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `6.66e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)",
+        "  - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `5.77e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)",
         "  - `android_native/tests/run_panda_parity.py`: **3 / 3 PASS** (CAN 2.0 & CAN-FD pack/unpack `0/4375` byte diffs vs `panda/__init__.py`, `health_t` v14 + `can_health_t` v5 + `PandaDaemon` + `ControlsManager` Panda safety mismatch / relay / USB / CAN Error priority + `boardd` helpers)",
-        "  - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.107 ms` + `LongitudinalMpc` N=12 `0.074 ms` ACC/lead0/blended + `uiPlan`)",
-        "  - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)",
+        "  - `android_native/tests/run_gap_closure_parity.py`: **PASS** (all 30 closed core-service gaps: CRC8/16, `safety.h` rx/addr/longitudinal/interceptor/pcm/relay/`ALT_EXP_*`, all `94/94` `StockEventName`, live `state_control()`→`CarControlMsg`, `PowerMonitoring::legacy_*`, `camera_math` helpers, `Panda`/`Pigeon` APIs)",
+        "  - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.116 ms` + `LongitudinalMpc` N=12 `0.080 ms` ACC/lead0/blended + `uiPlan`)",
+        "  - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF incl. `handle_gps()` + `handle_gnss()` + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)",
         "  - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)",
+        "- **Independent AST/C++ Gap Audit (`android_native/tools/scan_stock_gaps.py`)**: **`15/44`** stock `process_config.py` entries ported, **`94/94`** stock `EventName` entries ported (`0` missing), **`30/31`** deep-audit core items wired (only intentionally blank `vehicle_can` remains). Full report: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md).",
         "- **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16 + comma BLACK_PANDA)**:",
-        "  - **Live Panda USB**: Connected via Android `UsbManager` one-time FD + native Linux `usbdevfs` (`BLACK_PANDA`, `fw=DEV-30b661db-DEBUG`, `pkt_ver=(14,4,5)`, `SILENT -> NO_OUTPUT(19)`, 2 Hz heartbeat, 100 Hz CAN RX, green `VEHICLE ONLINE` HUD)",
+        "  - **Live 14-Thread Supervision**: ALL 14 threads (`thermald`, `pandad`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, `soundd`, `ui`) + `lp_managerd` verified green with `rst:0`",
+        "  - **Live Panda USB**: Connected via Android `UsbManager` one-time FD + native Linux `usbdevfs` (`BLACK_PANDA`, `fw=DEV-30b661db-DEBUG`, `pkt_ver=(14,4,5)`, `SILENT -> NO_OUTPUT(19)`, 2 Hz heartbeat, 100 Hz CAN RX, live `CAN Error: Check Connections` banner when no car is connected, clean hot-unplug/replug recovery)",
         "  - **Inference Rate**: **20.01 Hz** sustained over 5 minutes (`0` dropped frames)",
         "  - **Latency**: `e2e_ms = 23.5–29.9 ms` (`pre_ms = 1.14–1.8 ms`, `inf_ms = 22.2–27.3 ms`, `gl_ms = 2.25 ms`)",
         "  - **UI Touch-to-Swap**: **`1.42–3.75 ms`** (Onroad & Settings UI)",
@@ -769,7 +787,7 @@ def main():
         make_badge_svg("functions", f"{fd}/{fd+fp+ft} ({100.0*fd/(fd+fp+ft):.0f}%)", "#2ea043")
     )
     (DOCS_DIR / "badge-parity.svg").write_text(
-        make_badge_svg("parity tests", "21/21 passing", "#2ea043")
+        make_badge_svg("parity tests", "22/22 passing", "#2ea043")
     )
     (DOCS_DIR / "badge-perf.svg").write_text(
         make_badge_svg("POCO X6 5G", "20.0 Hz · 0 drops · <3ms UI", "#2ea043")

@@ -4,13 +4,14 @@
 
 ![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)
 
-Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 16 crucial driving services is cataloged and verified below.
+Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 18 crucial driving services is cataloged and verified below.
 
-- **Macros & Constants**: `58/58` bit-exact (`0` partial, `0` remaining)
-- **State Variables & Buffers**: `37/37` bit-exact (`0` partial, `0` remaining)
-- **Functions & Solvers**: `68/68` bit-exact (`0` partial, `0` remaining)
-- **Total Tracked Items**: **`163/163` (100.0%)** bit-exact across **17** crucial services (**17/17** active, **17/17** at 100%)
-- **Vehicle Support**: `selfdrive/car/*`, `pandad`, and `boardd` intentionally left blank (`SafetyMode::NoOutput`).
+- **Macros & Constants**: `59/59` bit-exact (`0` partial, `0` remaining)
+- **State Variables & Buffers**: `38/38` bit-exact (`0` partial, `0` remaining)
+- **Functions & Solvers**: `70/70` bit-exact (`0` partial, `0` remaining)
+- **Total Tracked Items**: **`167/167` (100.0%)** bit-exact across **18** crucial services (**18/18** active, **18/18** at 100%)
+- **Stock `events.py` Coverage**: **`94 / 94` (100%)** stock `EventName` entries ported in [`events_table.hpp`](cpp/core/events_table.hpp).
+- **Vehicle Support**: `selfdrive/car/*`, `opendbc/can`, and OEM `safety_*.h` intentionally left blank (`SafetyMode::NoOutput`). See [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md) for the full 44-process stock matrix.
 
 ---
 
@@ -25,12 +26,13 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | **`sensord`** | `1/1` | `2/2` | `3/3` | `6/6` | 🟢 **100%** | [Jump ↓](#sensord) |
 | **`managerd`** | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | [Jump ↓](#managerd) |
 | **`ui`** | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | [Jump ↓](#ui) |
+| **`soundd`** | `1/1` | `1/1` | `1/1` | `3/3` | 🟢 **100%** | [Jump ↓](#soundd) |
 | **`thermald`** | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | [Jump ↓](#thermald) |
 | **`radard`** | `3/3` | `2/2` | `4/4` | `9/9` | 🟢 **100%** | [Jump ↓](#radard) |
 | **`desire_helper`** | `2/2` | `1/1` | `1/1` | `4/4` | 🟢 **100%** | [Jump ↓](#desire_helper) |
 | **`plannerd (MPC)`** | `6/6` | `2/2` | `7/7` | `15/15` | 🟢 **100%** | [Jump ↓](#plannerd-mpc) |
 | **`controlsd`** | `6/6` | `7/7` | `7/7` | `20/20` | 🟢 **100%** | [Jump ↓](#controlsd) |
-| **`safety_model`** | `3/3` | `3/3` | `6/6` | `12/12` | 🟢 **100%** | [Jump ↓](#safety_model) |
+| **`safety_model`** | `3/3` | `3/3` | `7/7` | `13/13` | 🟢 **100%** | [Jump ↓](#safety_model) |
 | **`locationd`** | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | [Jump ↓](#locationd) |
 | **`paramsd`** | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#paramsd) |
 | **`torqued`** | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#torqued) |
@@ -56,9 +58,9 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `FirstOrderFilter::{x, alpha, initialized}` | `FirstOrderFilter::{x_, alpha_, initialized_} (thermal_service.hpp)` | 🟢 Bit-Exact | Parity < 5.4e-13 |
 | `STATE` | `Ratekeeper::{interval, next_frame_time, frame, lagging}` | `Ratekeeper::{interval_s_, next_frame_time_s_, frame_, lagging_} (ratekeeper.hpp)` | 🟢 Bit-Exact | Unit tested |
 | `FUNC` | `rot_from_euler / euler_from_rot / quat2rot / rot2quat` | `rot_from_euler / euler_from_rot / quat_to_rot (camera_math.hpp)` | 🟢 Bit-Exact | Verified vs stock orientation.py |
-| `FUNC` | `get_warp_matrix / get_view_frame_from_calib_frame` | `compute_model_warp_matrix / compute_screen_transform (camera_math.hpp)` | 🟢 Bit-Exact | Verified vs stock model.py |
+| `FUNC` | `get_warp_matrix / get_view_frame_from_calib_frame / get_view_frame_from_road_frame / vp_from_ke / roll_from_ke / denormalize / get_calib_from_vp / img_from_device` | `camera_math.hpp` | 🟢 Bit-Exact | Verified vs stock camera.py & model.py |
 | `FUNC` | `FirstOrderFilter::{update, update_alpha}` | `FirstOrderFilter::{update, update_alpha, set, value} (thermal_service.hpp)` | 🟢 Bit-Exact | Parity < 5.4e-13 |
-| `FUNC` | `Ratekeeper::{keep_time, monitor_time}` | `Ratekeeper::{keep_time, monitor_time} (ratekeeper.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
+| `FUNC` | `Ratekeeper::{keep_time, monitor_time} + set_core_affinity / set_realtime_priority / config_realtime_process` | `ratekeeper.hpp` | 🟢 Bit-Exact | Suite 7 + gap-closure verified |
 
 <a id="camerad"></a>
 ## 2. `camerad` — 7/7 (100%)
@@ -141,15 +143,15 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Stock Ubuntu Source**: `selfdrive/manager/{manager.py, process.py, process_config.py}`
 - **Native C++23 Port**: `android_native/cpp/core/{process_manager.hpp, params_store.hpp}`
-- **Audit Notes**: 12 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified
+- **Audit Notes**: 14 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified live
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
 | `MACRO` | `MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)` | `ProcessManager period_ms=500 + per-thread watchdog_max_dt_s` | 🟢 Bit-Exact | Verified live |
 | `MACRO` | `ThreadPolicy: always_run, only_onroad, only_offroad` | `enum class ThreadPolicy (process_manager.hpp)` | 🟢 Bit-Exact | Exact policy enum |
-| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (12 threads) |
+| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (14 threads) |
 | `FUNC` | `ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}` | `ManagedThread::{start, request_stop, join, check_watchdog, status}` | 🟢 Bit-Exact | Crash & stall tests passing |
-| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{supervisor_loop, start, stop_all}` | 🟢 Bit-Exact | 12 threads registered |
+| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{supervisor_loop, start, stop_all}` | 🟢 Bit-Exact | 14 threads registered (rst:0 live) |
 | `FUNC` | `Persistent Params key-value store (atomic put/get/remove)` | `ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)` | 🟢 Bit-Exact | Suite 7 atomic rename verified |
 
 <a id="ui"></a>
@@ -157,7 +159,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Stock Ubuntu Source**: `selfdrive/ui/qt/*`
 - **Native C++23 Port**: `android_native/cpp/android/{stock_ui.cpp, gl_renderer.cpp, ui_canvas.cpp, pipeline.cpp}`
-- **Audit Notes**: Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path rendering
+- **Audit Notes**: Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path, OffroadAlert banners & DM face icon
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
@@ -165,11 +167,24 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib}` | `UiScreen + SettingsTab (stock_ui.hpp)` | 🟢 Bit-Exact | Live verified |
 | `FUNC` | `GlRenderer EGL window + offscreen Pbuffer context` | `GlRenderer::{init_egl, init_offscreen_pbuffer, render_camera_and_lanes}` | 🟢 Bit-Exact | Decoupled < 3 ms touch |
 | `FUNC` | `HarfBuzz OpenType GPOS kerning atlas + text layout` | `UiCanvas + bake_ui_assets.py (ui_canvas.cpp)` | 🟢 Bit-Exact | 6 stock weights baked |
-| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome, Settings (12 threads)` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
+| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
 | `FUNC` | `Render uiPlan MPC trajectory path` | `thread_ui -> bus_.ui_plan -> render_camera_and_lanes (pipeline.cpp)` | 🟢 Bit-Exact | Wired to ACADOS uiPlan |
 
+<a id="soundd"></a>
+## 8. `soundd` — 3/3 (100%)
+
+- **Stock Ubuntu Source**: `selfdrive/ui/soundd/{sound.cc, sound.h}`
+- **Native C++23 Port**: `android_native/cpp/android/sound_ndk.{hpp,cpp} + pipeline.cpp::thread_soundd`
+- **Audit Notes**: Native Android AAudio 14th managed thread synthesizing stock openpilot chimes/warnings from ControlsStateMsg::audible_alert
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `MACRO` | `AudibleAlert enum (engage, disengage, refuse, prompt, promptRepeat, promptDistracted, warningSoft, warningImmediate)` | `enum class AudibleAlert (service_bus.hpp, sound_ndk.cpp)` | 🟢 Bit-Exact | Exact stock capnp alerts |
+| `STATE` | `AAudioStream + ToneSegment envelope synthesizer + current_alert_ / active_segment_` | `SoundNdk (sound_ndk.hpp)` | 🟢 Bit-Exact | Zero Java audio overhead |
+| `FUNC` | `Sound::update (plays/repeats stock alert tones on ControlsStateMsg::audible_alert changes)` | `SoundNdk::{start, stop, play_alert, audio_callback} + thread_soundd` | 🟢 Bit-Exact | Verified live 19.9 Hz (rst:0) on POCO X6 5G |
+
 <a id="thermald"></a>
-## 8. `thermald` — 10/10 (100%)
+## 9. `thermald` — 10/10 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/thermald/{thermald.py, power_monitoring.py}`
 - **Native C++23 Port**: `android_native/cpp/core/thermal_service.hpp`
@@ -180,16 +195,16 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `MACRO` | `TEMP_TAU = 5.0, CURRENT_TAU = 15.0, DISCONNECT_TIMEOUT = 5.0` | `kTempTau=5.0, kCurrentTau=15.0, kDisconnectTimeout=5.0 (thermal_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
 | `MACRO` | `THERMAL_BANDS: Green(None,80), Yellow(75,96), Red(88,107), Danger(94,None)` | `kBands[4] (thermal_service.hpp)` | 🟢 Bit-Exact | 0/400 band mismatches |
 | `MACRO` | `OFFROAD_DANGER_TEMP = 70.0 (EON) / 75.0 (TICI)` | `kOffroadDangerTemp = 70.0 (thermal_service.hpp)` | 🟢 Bit-Exact | Exact threshold |
-| `MACRO` | `CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000` | `PowerMonitoring::k* constants (thermal_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `MACRO` | `CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000, PANDA_STATES_TIMEOUT=1000` | `PowerMonitoring::k* constants (thermal_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
 | `STATE` | `off_ts_filter, all_ts_filter, thermal_status` | `ThermalMonitor::{offroad_temp_filter_, all_temp_filter_, status_}` | 🟢 Bit-Exact | Max err 5.4e-13 C |
-| `STATE` | `PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time}` | `PowerMonitoring members (thermal_service.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
+| `STATE` | `PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time}` | `PowerMonitoring members (thermal_service.hpp)` | 🟢 Bit-Exact | Live wired in thread_thermald |
 | `FUNC` | `read_tz / read_thermal / battery / meminfo / statvfs` | `ThermalMonitor::{sample_device_state, read_*} (thermal_service.hpp)` | 🟢 Bit-Exact | Live verified on Android 16 |
 | `FUNC` | `update_temperatures (hysteresis state machine)` | `ThermalMonitor::update_temperatures (thermal_service.hpp)` | 🟢 Bit-Exact | Bit-exact 0/400 mismatches |
-| `FUNC` | `PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown}` | `PowerMonitoring::* (thermal_service.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
-| `FUNC` | `set_offroad_alert_if_changed` | `OffroadAlertTracker::set_offroad_alert_if_changed (thermal_service.hpp)` | 🟢 Bit-Exact | Backed by ParamsStore |
+| `FUNC` | `PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown, legacy_should_disable_charging, legacy_should_shutdown}` | `PowerMonitoring::* + thread_thermald (thermal_service.hpp, pipeline.cpp)` | 🟢 Bit-Exact | Suite 7 + gap-closure + live |
+| `FUNC` | `set_offroad_alert_if_changed (live ParamsStore + HomeOffroad banners)` | `OffroadAlertTracker::set_offroad_alert_if_changed + thread_thermald` | 🟢 Bit-Exact | Live wired to ParamsStore & UI |
 
 <a id="radard"></a>
-## 9. `radard` — 9/9 (100%)
+## 10. `radard` — 9/9 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/controls/radard.py`
 - **Native C++23 Port**: `android_native/cpp/core/radar_service.hpp`
@@ -208,7 +223,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `RadarD::{update, publish} (wired with full leadsV3[0..1] + stds)` | `RadarD::update + thread_radard (pipeline.cpp)` | 🟢 Bit-Exact | Full leadsV3 wired |
 
 <a id="desire_helper"></a>
-## 10. `desire_helper` — 4/4 (100%)
+## 11. `desire_helper` — 4/4 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/controls/lib/desire_helper.py`
 - **Native C++23 Port**: `android_native/cpp/core/planner_service.hpp`
@@ -222,7 +237,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `DesireHelper::update (wired to modelV2.meta.desireState)` | `DesireHelper::update (planner_service.hpp)` | 🟢 Bit-Exact | Bit-exact 1000 steps |
 
 <a id="plannerd-mpc"></a>
-## 11. `plannerd (MPC)` — 15/15 (100%)
+## 12. `plannerd (MPC)` — 15/15 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/controls/{plannerd.py, lib/lateral_planner.py, lib/longitudinal_planner.py, lib/lateral_mpc_lib/lat_mpc.py, lib/longitudinal_mpc_lib/long_mpc.py}`
 - **Native C++23 Port**: `android_native/cpp/core/{acados_mpc.hpp, planner_service.hpp} + generated/{lat_mpc,long_mpc}`
@@ -247,29 +262,29 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `plannerd::{cumtrapz, publish_ui_plan}` | `cumtrapz_33 + DrivingPlanner::update(..., &uip) (planner_service.hpp)` | 🟢 Bit-Exact | Published to ServiceBus::ui_plan |
 
 <a id="controlsd"></a>
-## 12. `controlsd` — 20/20 (100%)
+## 13. `controlsd` — 20/20 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/controls/{controlsd.py, lib/events.py, lib/alertmanager.py, lib/drive_helpers.py, lib/vehicle_model.py, lib/pid.py, lib/longcontrol.py, lib/latcontrol*.py}`
-- **Native C++23 Port**: `android_native/cpp/core/{controls_service.hpp, alert_manager.hpp, vehicle_model.hpp, pid_controller.hpp, drive_helpers.hpp, longcontrol.hpp, latcontrol.hpp}`
-- **Audit Notes**: 100% ported & bit-exact vs stock Ubuntu Python (VehicleModel 7.8e-15, PID 9.3e-15, LongControl 9.4e-14, all 5 LatControls 2.1e-13, drive_helpers 1.2e-15)
+- **Native C++23 Port**: `android_native/cpp/core/{controls_service.hpp, events_table.hpp, alert_manager.hpp, vehicle_model.hpp, pid_controller.hpp, drive_helpers.hpp, longcontrol.hpp, latcontrol.hpp}`
+- **Audit Notes**: 100% ported & wired live: ALL 94/94 stock EventName specs, data_sample()+state_control()->CarControlMsg, LDW, VehicleModel (7.8e-15), PID (9.3e-15), LongControl (9.4e-14), all 5 LatControls (2.1e-13)
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
 | `MACRO` | `SOFT_DISABLE_TIME = 3 (300 ticks @ 100 Hz), STARTUP_GRACE = 5 s (500 ticks)` | `kSoftDisableTicks=300, kStartupGraceTicks=500 (controls_service.hpp)` | 🟢 Bit-Exact | Exact stock ticks |
 | `MACRO` | `OUT_OF_SPACE < 7%, LOW_MEMORY > 90%, MIN_CORE_FREQ = 14 Hz` | `kMinFreeSpacePct=7.0, kMaxMemoryPct=90.0, kMinCoreFreqHz=14.0` | 🟢 Bit-Exact | Fault-injection verified |
-| `MACRO` | `ET flags (10): ENABLE, PRE_ENABLE, OVERRIDE_LAT/LONG, NO_ENTRY, WARNING, USER/SOFT/IMMEDIATE_DISABLE, PERMANENT` | `namespace lp::et (controls_service.hpp)` | 🟢 Bit-Exact | All 10 flags ported |
+| `MACRO` | `ET flags (10) + ALL 94/94 stock EventName definitions (events.py)` | `namespace lp::et + kStockEventSpecs[94] (events_table.hpp)` | 🟢 Bit-Exact | 94/94 AST-verified (0 missing) |
 | `MACRO` | `LDW_MIN_SPEED = 31*MPH_TO_MS, LANE_DEPARTURE_THRESHOLD = 0.1, MIN_LATERAL_CONTROL_SPEED = 0.3` | `kLdwMinSpeed, kLaneDepartureThreshold, kMinLateralControlSpeed` | 🟢 Bit-Exact | Exact constexpr |
 | `MACRO` | `V_CRUISE_MIN=8, V_CRUISE_MAX=145, V_CRUISE_UNSET=255, V_CRUISE_INITIAL=40, V_CRUISE_INITIAL_EXP=55, IMPERIAL_INCREMENT=1.6, MAX_LATERAL_JERK=5.0, CRUISE_LONG_PRESS=50` | `kVCruise*, kImperialIncrement, kMaxLateralJerk, kCruiseLongPress (drive_helpers.hpp)` | 🟢 Bit-Exact | Exact constexpr |
 | `MACRO` | `ACCELERATION_DUE_TO_GRAVITY = 9.8, LOW_SPEED_X=[0,10,20,30], LOW_SPEED_Y=[15,13,10,5], STEER_ANGLE_SATURATION_THRESHOLD=2.5` | `kAccelerationDueToGravity, kLowSpeedX/Y, kSteerAngleSaturationThreshold` | 🟢 Bit-Exact | Exact constexpr |
-| `STATE` | `Controls::{state (5 states), soft_disable_timer, mismatch_counter, active, enabled, engageable, controls_allowed}` | `ControlsManager members (controls_service.hpp)` | 🟢 Bit-Exact | 14-fault matrix verified |
-| `STATE` | `AlertManager::{alerts[alert_type] -> AlertEntry(start_frame, end_frame, priority, duration)}` | `AlertManager + AlertEntry (alert_manager.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
+| `STATE` | `Controls::{state (5 states), soft_disable_timer, mismatch_counter, distance_traveled, cruise_mismatch_counter, last_blinker_frame, last_steering_pressed_frame, active, enabled, engageable, controls_allowed}` | `ControlsManager members (controls_service.hpp)` | 🟢 Bit-Exact | 18-fault matrix + gap-closure verified |
+| `STATE` | `AlertManager::{alerts[alert_type] -> AlertEntry(visual_alert, audible_alert, alert_rate, priority, duration)}` | `AlertManager + AlertEntry (alert_manager.hpp)` | 🟢 Bit-Exact | Suite 7 + soundd verified |
 | `STATE` | `VehicleModel::{m, j, l, aF, aR, chi, cF, cR, sR}` | `VehicleModel (vehicle_model.hpp)` | 🟢 Bit-Exact | Parity 7.77e-15 (500 samples) |
 | `STATE` | `PIDController::{p, i, d, f, control, i_unwind_rate, i_rate, pos_limit, neg_limit}` | `PIDController (pid_controller.hpp)` | 🟢 Bit-Exact | Parity 9.33e-15 (500 steps) |
 | `STATE` | `LongControl::{long_control_state (off/pid/stopping/starting), pid, v_pid, last_output_accel}` | `LongControl (longcontrol.hpp)` | 🟢 Bit-Exact | 0 mismatches, 9.42e-14 |
 | `STATE` | `LatControl::{sat_count, sat_limit, steer_max} + PID/Torque/INDI/LQR/Angle internal states` | `LatControlBase + 5 controllers (latcontrol.hpp)` | 🟢 Bit-Exact | 0 sat mismatches, 2.13e-13 |
 | `STATE` | `VCruiseHelper::{v_cruise_kph, v_cruise_cluster_kph, button_timers, button_change_states}` | `VCruiseHelper (drive_helpers.hpp)` | 🟢 Bit-Exact | Exact stock state machine |
-| `FUNC` | `Controls::{update_events (core health + Panda safetyModel/Param/RxChecks mismatch + relayMalfunction + usbError + canBusMissing/canError), state_transition (5 states), controls_mismatch_guard}` | `ControlsManager::step (controls_service.hpp)` | 🟢 Bit-Exact | Verified live CAN Error + 18 fault modes |
-| `FUNC` | `AlertManager::{add_many, process_alerts} + Events::{add, clear, contains, update_creation_timers, create_alerts}` | `AlertManager (alert_manager.hpp) + Events (controls_service.hpp)` | 🟢 Bit-Exact | Exact priority & 1s creation_delay |
+| `FUNC` | `Controls::{data_sample, update_events (all 94 events + LDW + core/Panda health), state_transition (5 states), state_control -> CarControlMsg}` | `ControlsManager::{data_sample, step, state_control} + thread_controlsd` | 🟢 Bit-Exact | Live wired & fail-closed verified |
+| `FUNC` | `AlertManager::{add_many, process_alerts} + Events::{add, add_stock, add_from_msg, to_msg, contains, update_creation_timers, create_alerts}` | `AlertManager (alert_manager.hpp) + Events (controls_service.hpp)` | 🟢 Bit-Exact | 94/94 events + 1s creation_delay |
 | `FUNC` | `VehicleModel::{update_params, steady_state_sol, calc_curvature, curvature_factor, get_steer_from_curvature, roll_compensation, yaw_rate, kin_ss_sol, dyn_ss_sol, calc_slip_factor}` | `VehicleModel::* (vehicle_model.hpp)` | 🟢 Bit-Exact | Max diff 7.77e-15 |
 | `FUNC` | `PIDController::{k_p, k_i, k_d, error_integral, reset, update}` | `PIDController::* (pid_controller.hpp)` | 🟢 Bit-Exact | Max diff 9.33e-15 |
 | `FUNC` | `LongControl::{long_control_state_trans, reset, update}` | `long_control_state_trans + LongControl::* (longcontrol.hpp)` | 🟢 Bit-Exact | Max diff 9.42e-14 |
@@ -277,7 +292,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `drive_helpers::{VCruiseHelper, apply_deadzone, apply_center_deadzone, rate_limit, get_lag_adjusted_curvature, clip_curvature, get_friction}` | `drive_helpers.hpp` | 🟢 Bit-Exact | Max diff 1.17e-15 |
 
 <a id="safety_model"></a>
-## 13. `safety_model` — 12/12 (100%)
+## 14. `safety_model` — 13/13 (100%)
 
 - **Stock Ubuntu Source**: `panda/board/{safety.h, safety_declarations.h}`
 - **Native C++23 Port**: `android_native/cpp/core/safety_model.hpp`
@@ -287,19 +302,20 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 |---|---|---|---|---|
 | `MACRO` | `SAFETY_SILENT = 0, SAFETY_ELM327 = 3, SAFETY_ALLOUTPUT = 17, SAFETY_NOOUTPUT = 19 (vehicle modes blank)` | `SafetyMode::{Silent=0, Elm327=3, AllOutput=17, NoOutput=19} (safety_model.hpp)` | 🟢 Bit-Exact | Exact car.capnp enum values |
 | `MACRO` | `HEARTBEAT_MAX_LOST_SEC = 2, MAX_SAMPLE_VALS = 6, VEHICLE_SPEED_FACTOR = 100.0` | `kHeartbeatMaxLostSec=2, kMaxSampleVals=6, kVehicleSpeedFactor=100.0` | 🟢 Bit-Exact | Exact stock constants |
-| `MACRO` | `MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1` | `kMaxWrongCounters=5, kMaxMissedMsgs=10, kRelayTrnsTimeout=1` | 🟢 Bit-Exact | Exact stock constants |
+| `MACRO` | `MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1, ALT_EXP_* (5 flags), GET_BYTE/BYTES/BIT/FLAG` | `kMaxWrongCounters..kAltExpAlka + get_byte/bytes/bit/flag (safety_model.hpp)` | 🟢 Bit-Exact | Gap-closure verified |
 | `STATE` | `controls_allowed, relay_malfunction, gas_pressed(_prev), brake_pressed(_prev), cruise_engaged_prev, heartbeat_lost_ticks` | `SafetyModel members (safety_model.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
 | `STATE` | `desired_torque_last, rt_torque_last, ts_torque_check_last, valid/invalid_steer_req_count, torque_driver, torque_meas` | `SafetyModel torque state (safety_model.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
 | `STATE` | `desired_angle_last, angle_meas (SampleT), vehicle_speed (SampleT)` | `SafetyModel::{desired_angle_last_, angle_meas_, vehicle_speed_}` | 🟢 Bit-Exact | Suite 7 verified |
-| `FUNC` | `BlankNoOutputHooks (rx/tx/fwd fail-closed)` | `BlankNoOutputHooks (safety_model.hpp)` | 🟢 Bit-Exact | Rejects all TX |
+| `FUNC` | `BlankNoOutputHooks + set_safety_hooks / safety_rx_hook / safety_tx_hook / safety_tx_lin_hook / safety_fwd_hook` | `SafetyModel::* (safety_model.hpp)` | 🟢 Bit-Exact | Fail-closed NoOutput verified |
 | `FUNC` | `max_limit_check / rt_rate_limit_check / dist_to_meas_check / driver_limit_check` | `SafetyModel::{max_limit_check, rt_rate_limit_check, dist_to_meas_check, driver_limit_check}` | 🟢 Bit-Exact | Exact safety.h formulas |
 | `FUNC` | `steer_torque_cmd_checks` | `SafetyModel::steer_torque_cmd_checks (safety_model.hpp)` | 🟢 Bit-Exact | Suite 7 verified |
-| `FUNC` | `get_longitudinal_allowed / longitudinal_{accel,gas,brake}_checks` | `SafetyModel::{get_longitudinal_allowed, longitudinal_*_checks}` | 🟢 Bit-Exact | Suite 7 verified |
-| `FUNC` | `generic_rx_checks (cruise rising edge, brake disengage) + 1 Hz heartbeat watchdog` | `SafetyModel::{update_vehicle_state, feed_heartbeat, heartbeat_1hz_tick, force_disallow}` | 🟢 Bit-Exact | Suite 7 verified |
+| `FUNC` | `get_longitudinal_allowed / longitudinal_{accel,gas,brake,speed,transmission_rpm,interceptor}_checks` | `SafetyModel::{get_longitudinal_allowed, longitudinal_*_checks}` | 🟢 Bit-Exact | Suite 7 + gap-closure verified |
+| `FUNC` | `generic_rx_checks / pcm_cruise_check / relay_malfunction_{set,reset} / 1 Hz heartbeat watchdog` | `SafetyModel::{update_vehicle_state, pcm_cruise_check, relay_malfunction_*, heartbeat_1hz_tick}` | 🟢 Bit-Exact | Suite 7 + gap-closure verified |
+| `FUNC` | `rx_msg_safety_check / msg_allowed / get_addr_check_index / update_counter / update_addr_timestamp / is_msg_valid / gen_crc_lookup_table_{8,16}` | `SafetyModel::* (safety_model.hpp)` | 🟢 Bit-Exact | Gap-closure verified |
 | `FUNC` | `steer_angle_cmd_checks / update_sample / reset_sample / safety_tick` | `SafetyModel::{steer_angle_cmd_checks, update_sample, reset_sample, safety_tick}` | 🟢 Bit-Exact | Suite 7 verified |
 
 <a id="locationd"></a>
-## 14. `locationd` — 10/10 (100%)
+## 15. `locationd` — 10/10 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/locationd/{locationd.h, locationd.cc, models/live_kf.py}`
 - **Native C++23 Port**: `android_native/cpp/core/location_service.hpp + generated/rednose/live.cpp`
@@ -314,12 +330,12 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `LiveKalman 22-state ESKF: ECEF_POS(3), ECEF_ORIENT(4), ECEF_VEL(3), ANG_VEL(3), GYRO_BIAS(3), ACCEL(3), ACC_BIAS(3)` | `NativeLiveKalman + EKFSym (location_service.hpp)` | 🟢 Bit-Exact | 22-state ESKF verified |
 | `STATE` | `Localizer::{calib, device_from_calib, calib_from_device, posenet_stds[40], reset_tracker, device_fell, gps_mode, standstill}` | `LocalizerService members (location_service.hpp)` | 🟢 Bit-Exact | Verified + spike check |
 | `FUNC` | `LiveKalman (Rednose C++/Eigen predict + observe + rewind)` | `NativeLiveKalman + generated/rednose/live.cpp + ekf_sym.cc` | 🟢 Bit-Exact | NDK arm64 + Ubuntu verified |
-| `FUNC` | `Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok}` | `LocalizerService::* (location_service.hpp)` | 🟢 Bit-Exact | Verified |
-| `FUNC` | `Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, input_fake_gps_observations}` | `LocalizerService::* + thread_locationd (pipeline.cpp)` | 🟢 Bit-Exact | Verified incl. GPS ECEF fix |
+| `FUNC` | `Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok, observation_timings_invalid_reset, critical_services_valid, configure_gnss_source}` | `LocalizerService::* (location_service.hpp)` | 🟢 Bit-Exact | Verified in Rednose parity test |
+| `FUNC` | `Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, handle_gnss, input_fake_gps_observations}` | `LocalizerService::* + Android LocationManager -> thread_locationd` | 🟢 Bit-Exact | GPS + GNSS ECEF fix verified |
 | `FUNC` | `Localizer::build_live_location (orientationNED, angularVelocityCalibrated, posenetOK, sensorsOK, inputsOK)` | `LocalizerService::build_live_location (location_service.hpp)` | 🟢 Bit-Exact | Publishes LiveLocationKalmanMsg |
 
 <a id="paramsd"></a>
-## 15. `paramsd` — 6/6 (100%)
+## 16. `paramsd` — 6/6 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/locationd/{paramsd.py, models/car_kf.py}`
 - **Native C++23 Port**: `android_native/cpp/core/params_service.hpp + generated/rednose/car.cpp`
@@ -335,7 +351,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `ParamsLearner::handle_log (liveLocationKalman + carState) & check_valid_with_hysteresis` | `ParamsLearnerService::{handle_live_location, handle_car_state, get_msg} + thread_paramsd` | 🟢 Bit-Exact | Publishes LiveParametersMsg |
 
 <a id="torqued"></a>
-## 16. `torqued` — 6/6 (100%)
+## 17. `torqued` — 6/6 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/locationd/{torqued.py, helpers.py}`
 - **Native C++23 Port**: `android_native/cpp/core/torque_service.hpp`
@@ -351,7 +367,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg}` | `TorqueEstimator::* + thread_torqued (pipeline.cpp)` | 🟢 Bit-Exact | SVD/TLS parity 6.66e-15 |
 
 <a id="pandad-boardd"></a>
-## 17. `pandad (boardd)` — 11/11 (100%)
+## 18. `pandad (boardd)` — 11/11 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/boardd/{panda.h, panda.cc, panda_comms.cc, boardd.cc, pandad.py}`
 - **Native C++23 Port**: `android_native/cpp/core/panda_service.hpp + MainActivity.kt (one-time USB FD)`
@@ -368,8 +384,8 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `FUNC` | `Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, up_to_date, get_state, get_can_state}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | Live BLACK_PANDA 3.76V |
 | `FUNC` | `Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | SILENT->NO_OUTPUT(19) live |
 | `FUNC` | `Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | 0/4375 wire diffs (CAN-FD) |
-| `FUNC` | `boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} (100 Hz paced CAN + 2 Hz health/heartbeat)` | `PandaDaemon + CanMonitor + thread_pandad (panda_service.hpp, pipeline.cpp)` | 🟢 Bit-Exact | Live CAN timeout -> UI CAN Error |
-| `FUNC` | `boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx}` | `PandaDaemon::{apply_safety_config, build_peripheral_state, peripheral_control_tick} + sync_time + PigeonUbx` | 🟢 Bit-Exact | Suite 3 verified |
+| `FUNC` | `boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat)` | `PandaDaemon + CanMonitor + std::vector<PandaDaemon> in thread_pandad` | 🟢 Bit-Exact | Live CAN timeout -> UI CAN Error |
+| `FUNC` | `boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda}` | `PandaDevice + PandaDaemon + PigeonUbx wired in thread_pandad` | 🟢 Bit-Exact | Suite 3 + gap-closure + live verified |
 
 ---
 

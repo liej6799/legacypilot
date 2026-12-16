@@ -79,7 +79,7 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   init_dev.started = true;
   bus_.device_state.publish(init_dev);
 
-  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 13 driving threads!
+  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 14 driving threads!
   manager_ = std::make_unique<ProcessManager>(bus_, 500);
   manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
   manager_->register_thread("pandad",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_pandad(c); },       4.0);
@@ -93,12 +93,13 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
   manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
   manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
+  manager_->register_thread("soundd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_soundd(c); },       4.0);
   manager_->register_thread("ui",           ThreadPolicy::AlwaysRun,  [this, w = window_, width, height](ThreadContext& c) {
     thread_ui(c, w, width, height);
   }, 6.0);
 
   manager_->start();
-  LP_PIPE_LOGI("ProcessManager started 13 managed openpilot service threads");
+  LP_PIPE_LOGI("ProcessManager started 14 managed openpilot service threads");
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
@@ -167,6 +168,27 @@ void NativePipeline::on_panda_usb_detached() {
   LP_PIPE_LOGI("LP_PANDA USB detached");
 }
 
+void NativePipeline::on_gps_location(double lat, double lon, double alt,
+                                     double vn, double ve, double vd,
+                                     double bearing_deg, double accuracy, double v_acc,
+                                     double speed_acc, double bearing_acc,
+                                     uint32_t flags, int64_t unix_ts_ms) {
+  GpsLocationMsg gps{};
+  gps.latitude = lat;
+  gps.longitude = lon;
+  gps.altitude = alt;
+  gps.v_ned = {{vn, ve, vd}};
+  gps.bearing_deg = bearing_deg;
+  gps.accuracy = accuracy;
+  gps.vertical_accuracy = v_acc;
+  gps.speed_accuracy = speed_acc;
+  gps.bearing_accuracy_deg = bearing_acc;
+  gps.flags = flags;
+  gps.unix_timestamp_millis = unix_ts_ms;
+  gps.valid = (flags % 2U == 1U);
+  bus_.gps_location.publish(gps);
+}
+
 void NativePipeline::stop() {
   if (manager_) {
     frame_hub_.wake_all();
@@ -229,13 +251,41 @@ void NativePipeline::recompute_active_intrinsics() {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 1: thermald (2 Hz, AlwaysRun) — ports selfdrive/thermald/thermald.py
+// MANAGED THREAD 1: thermald (2 Hz, AlwaysRun) — ports selfdrive/thermald/{thermald.py, power_monitoring.py}
+// Live ThermalMonitor + PowerMonitoring + OffroadAlertTracker backed by atomic ParamsStore
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_thermald(ThreadContext& ctx) {
   ThermalMonitor monitor;
+  PowerMonitoring power_mon;
+  OffroadAlertTracker offroad_alerts;
+  ParamsStore params(base_dir_ + "/params");
+
   while (ctx.running()) {
-    const auto msg = monitor.sample_device_state(onroad_requested_.load(std::memory_order_acquire), base_dir_);
+    const bool onroad = onroad_requested_.load(std::memory_order_acquire);
+    const auto msg = monitor.sample_device_state(onroad, base_dir_);
     bus_.device_state.publish(msg);
+
+    // Live PowerMonitoring & OffroadAlertTracker (exact stock thermald.py)
+    PandaStateMsg ps{};
+    const bool has_ps = bus_.panda_state.latest(ps) && ps.connected;
+    const double now_s = static_cast<double>(monotonic_time_ns()) * 1e-9;
+    if (has_ps) {
+      power_mon.calculate(static_cast<double>(ps.voltage_mv),
+                          ps.ignition_line || ps.ignition_can, now_s, 3.0);
+    } else {
+      power_mon.calculate(std::nullopt, false, now_s, 0.0);
+    }
+    offroad_alerts.set_offroad_alert_if_changed(
+        "Offroad_TemperatureTooHigh",
+        msg.thermal_status >= ThermalStatus::Red,
+        std::to_string(static_cast<int>(msg.max_temp_c)) + " C",
+        params);
+    offroad_alerts.set_offroad_alert_if_changed(
+        "Offroad_StorageMissing",
+        msg.free_space_percent < 7.0,
+        "Free space below 7%",
+        params);
+
     ctx.heartbeat();
     // Sleep 500 ms (2 Hz) in 50 ms slices for crisp shutdown
     for (int i = 0; i < 10 && ctx.running(); ++i) {
@@ -245,16 +295,26 @@ void NativePipeline::thread_thermald(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// MANAGED THREAD 1C: soundd (20 Hz, AlwaysRun) — Native Android AAudio alerts
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_soundd(ThreadContext& ctx) {
+  SoundNdk sound;
+  sound.run_loop(ctx.stop_token(), [&] { ctx.heartbeat(); }, bus_);
+}
+
+// ---------------------------------------------------------------------------
 // MANAGED THREAD 1B: pandad (100 Hz CAN RX + 2 Hz health/heartbeat, AlwaysRun)
 // Ports selfdrive/boardd/{boardd.cc, panda.cc, panda_comms.cc, pandad.py}
 // Direct Linux usbdevfs ioctl transport over Android UsbManager one-time FD!
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_pandad(ThreadContext& ctx) {
-  std::unique_ptr<PandaDaemon> daemon;
+  std::vector<std::unique_ptr<PandaDaemon>> daemons;
   uint64_t active_gen = 0;
   uint64_t last_sendcan_seq = 0;
   int64_t last_state_ns = 0;
   int64_t last_log_ns = 0;
+  bool safety_setter_applied = false;
+  bool pigeon_inited = false;
 
   auto publish_disconnected = [&]() {
     PandaStateMsg ps{};
@@ -288,11 +348,14 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
 
     if (cur_gen != active_gen) {
       active_gen = cur_gen;
-      daemon.reset();
+      daemons.clear();
+      safety_setter_applied = false;
+      pigeon_inited = false;
       if (new_fd >= 0) {
         auto handle = std::make_unique<PandaUsbFdHandle>(new_fd, new_serial, /*take_dup=*/true);
         const bool is_bootstub = (new_pid == kPandaUsbPidBootstub);
-        auto dev = std::make_unique<PandaDevice>(std::move(handle), 0U, is_bootstub);
+        const uint32_t bus_offset = static_cast<uint32_t>(daemons.size() * kPandaBusCnt);
+        auto dev = std::make_unique<PandaDevice>(std::move(handle), bus_offset, is_bootstub);
         if (dev->connected()) {
           const auto& pv = dev->packet_versions();
           char sig_hex[17] = {0};
@@ -307,7 +370,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
                        dev->fw_version_str().c_str(),
                        pv.health_version, pv.can_version, pv.can_health_version,
                        sig_hex, is_bootstub ? 1 : 0);
-          daemon = std::make_unique<PandaDaemon>(std::move(dev));
+          daemons.push_back(std::make_unique<PandaDaemon>(std::move(dev)));
           last_state_ns = 0;
         } else {
           LP_PIPE_LOGE("LP_PANDA failed to open usbdevfs handle for fd=%d", new_fd);
@@ -318,10 +381,10 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       }
     }
 
-    if (!daemon || !daemon->connected()) {
-      if (daemon) {
+    if (daemons.empty() || !daemons[0]->connected()) {
+      if (!daemons.empty()) {
         LP_PIPE_LOGW("LP_PANDA connection lost; resetting daemon");
-        daemon.reset();
+        daemons.clear();
       }
       const int64_t now_ns = monotonic_time_ns();
       if (now_ns - last_state_ns >= 500'000'000LL) {
@@ -336,11 +399,18 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       continue;
     }
 
-    // 1) 100 Hz CAN RX polling (exact stock boardd.cc::can_recv_thread RateKeeper @ 100 Hz;
-    //    always publish can_rx at 100 Hz even when empty, and pace to 10 ms so idle ZLP never spins CPU!)
+    auto& daemon = daemons[0];
+
+    // 1) 100 Hz CAN RX polling (always publish can_rx at 100 Hz, paced to 10 ms)
     const auto t_tick0 = std::chrono::steady_clock::now();
     CanBatchMsg rx_batch{};
-    (void)daemon->poll_can_rx(rx_batch);
+    for (auto& d : daemons) {
+      CanBatchMsg sub{};
+      (void)d->poll_can_rx(sub);
+      rx_batch.mono_time_ns = sub.mono_time_ns;
+      rx_batch.valid = rx_batch.valid && sub.valid;
+      rx_batch.frames.insert(rx_batch.frames.end(), sub.frames.begin(), sub.frames.end());
+    }
     bus_.can_rx.publish(rx_batch);
 
     // 2) Drain outbound sendcan (fail-closed allow_tx=false while blank vehicle NO_OUTPUT)
@@ -348,10 +418,12 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     uint64_t sc_seq = 0;
     if (bus_.sendcan.latest(tx_batch, &sc_seq) && sc_seq > last_sendcan_seq) {
       last_sendcan_seq = sc_seq;
-      daemon->send_can_batch(tx_batch, /*allow_tx=*/false);
+      for (auto& d : daemons) {
+        d->send_can_batch(tx_batch, /*allow_tx=*/false);
+      }
     }
 
-    // 3) 2 Hz Panda health + peripheralState + CAN health + heartbeat + NO_OUTPUT enforcement
+    // 3) 2 Hz Panda health + peripheralState + peripheral_control + safety_setter + pigeon + heartbeat
     const int64_t now_ns = monotonic_time_ns();
     if (now_ns - last_state_ns >= 500'000'000LL) {
       ControlsStateMsg ctrl{};
@@ -360,8 +432,26 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       bus_.panda_state.publish(ps);
       bus_.peripheral_state.publish(daemon->build_peripheral_state(ps));
 
-      // Honest CAN liveness from CanMonitor (NOT Panda USB comms health!):
-      // When no car is connected (0 CAN frames for >= 500 ms), can_timeout=true and can_valid=false!
+      // Live safety_setter_thread equivalent (blank vehicle -> SafetyMode::NoOutput)
+      if (!safety_setter_applied && ctrl.valid) {
+        SafetyConfig blank_cfg{SafetyMode::NoOutput, 0U, 0U};
+        safety_setter_applied = daemon->apply_safety_config(blank_cfg, true, true, false);
+      }
+
+      // Live peripheral_control_thread equivalent (fan/IR/USB power/RTC)
+      const bool ign_on = ps.ignition_line || ps.ignition_can;
+      daemon->peripheral_control_tick(/*charging_disabled=*/false, 0U, 0, false, ign_on);
+
+      // Live pigeon_thread serial GPS hook for Grey Panda (when ignition is on)
+      if (ign_on && daemon->device() && daemon->device()->hw_type() == PandaType::GreyPanda) {
+        if (!pigeon_inited) {
+          PigeonUbx::init(*daemon->device());
+          pigeon_inited = true;
+        }
+        (void)PigeonUbx::receive_serial(*daemon->device());
+      }
+
+      // Honest CAN liveness from CanMonitor (NOT Panda USB comms health!)
       const bool can_timeout = daemon->can_monitor().is_can_timeout(now_ns);
       const bool can_valid = daemon->can_monitor().is_can_valid(now_ns, ps);
       CarStateMsg cs{};
@@ -401,7 +491,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     }
   }
 
-  daemon.reset();
+  daemons.clear();
   publish_disconnected();
 }
 
@@ -801,6 +891,11 @@ void NativePipeline::thread_locationd(ThreadContext& ctx) {
       localizer.handle_gps(now_s, gps);
     }
 
+    GnssMeasurementsMsg gnss{};
+    if (bus_.gnss_measurements.latest(gnss) && gnss.pos_valid) {
+      localizer.handle_gnss(now_s, gnss);
+    }
+
     LiveCalibrationMsg cal{};
     uint64_t cur_cal_seq = 0;
     if (bus_.live_calibration.latest(cal, &cur_cal_seq) && cur_cal_seq != cal_seq) {
@@ -960,6 +1055,9 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     PandaStateMsg ps{};
     LiveLocationKalmanMsg loc{};
     LiveParametersMsg lp_msg{};
+    LiveTorqueParametersMsg ltp_msg{};
+    ModelV2Msg md{};
+    CanBatchMsg can_rx{};
     bus_.car_state.latest(cs);
     bus_.live_calibration.latest(cal);
     bus_.device_state.latest(dev);
@@ -969,10 +1067,16 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
     const bool has_ps = bus_.panda_state.latest(ps);
     const bool has_loc = bus_.live_location_kalman.latest(loc);
     const bool has_lp = bus_.live_parameters.latest(lp_msg);
+    const bool has_ltp = bus_.live_torque_parameters.latest(ltp_msg);
+    const bool has_md = bus_.model_v2.latest(md);
+    if (bus_.can_rx.latest(can_rx)) {
+      controls.data_sample(can_rx, has_ps ? &ps : nullptr, cs);
+    }
 
     const ServiceHealthSnapshot health = ServiceHealthSnapshot::capture(
         bus_, intrinsic_calib_active_.load(std::memory_order_acquire));
 
+    CarControlMsg cc{};
     const ControlsStateMsg out = controls.step(
         cs, cal, dev, lat, lon, mgr,
         openpilot_enabled_.load(std::memory_order_relaxed),
@@ -981,8 +1085,12 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
         health,
         has_ps ? &ps : nullptr,
         has_loc ? &loc : nullptr,
-        has_lp ? &lp_msg : nullptr);
+        has_lp ? &lp_msg : nullptr,
+        has_md ? &md : nullptr,
+        has_ltp ? &ltp_msg : nullptr,
+        &cc);
     bus_.controls_state.publish(out);
+    if (cc.valid) bus_.car_control.publish(cc);
     ctx.heartbeat();
 
     const auto elapsed = std::chrono::steady_clock::now() - t0;

@@ -31,6 +31,39 @@ inline constexpr double kVehicleSpeedFactor = 100.0;
 inline constexpr int kMaxWrongCounters = 5;
 inline constexpr uint32_t kMaxMissedMsgs = 10U;
 inline constexpr uint32_t kRelayTrnsTimeout = 1U;
+inline constexpr uint8_t kMaxAddrCheckMsgs = 4U;
+
+// Exact stock panda/board/safety_declarations.h ALT_EXP_* flags
+inline constexpr int kAltExpDisableDisengageOnGas = 1;
+inline constexpr int kAltExpDisableStockAeb = 2;
+inline constexpr int kAltExpRaiseLongitudinalLimitsToIsoMax = 8;
+inline constexpr int kAltExpAllowAeb = 16;
+inline constexpr int kAltExpAlka = 32;
+
+// Exact stock GET_BIT / GET_BYTE / GET_BYTES / GET_FLAG helpers
+inline constexpr uint8_t get_bit(const uint8_t* data, uint32_t b) noexcept {
+  return static_cast<uint8_t>((data[b / 8U] >> (b % 8U)) & 0x1U);
+}
+inline constexpr uint8_t get_byte(const uint8_t* data, uint32_t b) noexcept {
+  return data[b];
+}
+inline constexpr uint32_t get_bytes(const uint8_t* data, int start, int len) noexcept {
+  uint32_t ret = 0U;
+  for (int i = 0; i < len; ++i) {
+    ret |= (static_cast<uint32_t>(data[start + i]) << (i * 8));
+  }
+  return ret;
+}
+template <typename T>
+inline constexpr bool get_flag(T value, T mask) noexcept {
+  return (value & mask) == mask;
+}
+
+struct CanMsg {
+  int addr = 0;
+  int bus = 0;
+  int len = 0;
+};
 
 struct SampleT {
   int values[kMaxSampleVals]{};
@@ -46,11 +79,17 @@ struct LookupT {
 struct RxCheck {
   int addr = 0;
   int bus = 0;
+  int len = 8;
+  bool check_checksum = false;
+  uint8_t max_counter = 0;
+  bool quality_flag = false;
+  uint32_t frequency = 0;
   uint32_t expected_timestep_us = 0;
   uint32_t last_timestamp_us = 0;
   uint8_t wrong_counters = 0;
   uint8_t last_counter = 0;
   bool valid_checksum = true;
+  bool valid_quality_flag = true;
   bool msg_seen = false;
   bool lagging = false;
 };
@@ -87,6 +126,10 @@ struct LongitudinalLimits {
   int min_gas = 0;
   int inactive_gas = 0;
   int max_brake = 0;
+  int max_transmission_rpm = 0;
+  int min_transmission_rpm = 0;
+  int inactive_transmission_rpm = 0;
+  int inactive_speed = 0;
 };
 
 // Pluggable vehicle safety hook interface (blank NoOutput implementation by default)
@@ -95,7 +138,12 @@ struct VehicleSafetyHooks {
   virtual const char* name() const noexcept { return "NO_OUTPUT (Blank Vehicle)"; }
   virtual bool rx_hook(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) noexcept { return false; }
   virtual bool tx_hook(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) noexcept { return false; }
+  virtual bool tx_lin_hook(int /*lin_num*/, const uint8_t* /*data*/, int /*len*/) noexcept { return false; }
   virtual int fwd_hook(int /*bus*/, int /*addr*/) noexcept { return -1; }
+  virtual uint32_t get_checksum(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) const noexcept { return 0; }
+  virtual uint32_t compute_checksum(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) const noexcept { return 0; }
+  virtual uint8_t get_counter(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) const noexcept { return 0; }
+  virtual bool get_quality_flag_valid(int /*bus*/, int /*addr*/, const uint8_t* /*data*/, int /*len*/) const noexcept { return true; }
 };
 
 class BlankNoOutputHooks final : public VehicleSafetyHooks {
@@ -348,6 +396,183 @@ class SafetyModel {
     return violation;
   }
 
+  // Exact stock panda/board/safety.h CRC-8 & CRC-16 lookup table generators
+  static void gen_crc_lookup_table_8(uint8_t poly, uint8_t crc_lut[256]) noexcept {
+    for (int i = 0; i < 256; ++i) {
+      uint8_t crc = static_cast<uint8_t>(i);
+      for (int j = 0; j < 8; ++j) {
+        if ((crc & 0x80U) != 0U) {
+          crc = static_cast<uint8_t>((crc << 1U) ^ poly);
+        } else {
+          crc = static_cast<uint8_t>(crc << 1U);
+        }
+      }
+      crc_lut[i] = crc;
+    }
+  }
+
+  static void gen_crc_lookup_table_16(uint16_t poly, uint16_t crc_lut[256]) noexcept {
+    for (uint16_t i = 0; i < 256U; ++i) {
+      uint16_t crc = static_cast<uint16_t>(i << 8U);
+      for (int j = 0; j < 8; ++j) {
+        if ((crc & 0x8000U) != 0U) {
+          crc = static_cast<uint16_t>((crc << 1U) ^ poly);
+        } else {
+          crc = static_cast<uint16_t>(crc << 1U);
+        }
+      }
+      crc_lut[i] = crc;
+    }
+  }
+
+  // Exact stock panda/board/safety.h TX whitelist & RX check table helpers
+  static bool msg_allowed(int bus, int addr, int len, const CanMsg* msg_list, int list_len) noexcept {
+    for (int i = 0; i < list_len; ++i) {
+      if (addr == msg_list[i].addr && bus == msg_list[i].bus && len == msg_list[i].len) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static int get_addr_check_index(int bus, int addr, int len, RxCheck* addr_list, int list_len) noexcept {
+    for (int i = 0; i < list_len; ++i) {
+      if (addr == addr_list[i].addr && bus == addr_list[i].bus && len == addr_list[i].len) {
+        addr_list[i].msg_seen = true;
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static void update_counter(RxCheck* addr_list, int index, uint8_t counter) noexcept {
+    if (index < 0) return;
+    const uint8_t max_c = addr_list[index].max_counter;
+    const uint8_t expected = static_cast<uint8_t>((addr_list[index].last_counter + 1U) % (max_c + 1U));
+    int wc = static_cast<int>(addr_list[index].wrong_counters) + ((expected == counter) ? -1 : 1);
+    addr_list[index].wrong_counters = static_cast<uint8_t>(std::clamp(wc, 0, kMaxWrongCounters));
+    addr_list[index].last_counter = counter;
+  }
+
+  static void update_addr_timestamp(RxCheck* addr_list, int index, uint32_t now_us) noexcept {
+    if (index >= 0) {
+      addr_list[index].last_timestamp_us = now_us;
+    }
+  }
+
+  bool is_msg_valid(const RxCheck* addr_list, int index) noexcept {
+    if (index < 0) return true;
+    const auto& c = addr_list[index];
+    if (!c.valid_checksum || !c.valid_quality_flag || c.wrong_counters >= kMaxWrongCounters) {
+      controls_allowed_ = false;
+      return false;
+    }
+    return true;
+  }
+
+  bool rx_msg_safety_check(int bus, int addr, const uint8_t* data, int len,
+                           RxCheck* rx_checks, int rx_checks_len, uint32_t now_us) noexcept {
+    const int idx = get_addr_check_index(bus, addr, len, rx_checks, rx_checks_len);
+    update_addr_timestamp(rx_checks, idx, now_us);
+    if (idx >= 0) {
+      if (rx_checks[idx].check_checksum) {
+        rx_checks[idx].valid_checksum =
+            (hooks_->compute_checksum(bus, addr, data, len) == hooks_->get_checksum(bus, addr, data, len));
+      } else {
+        rx_checks[idx].valid_checksum = true;
+      }
+      if (rx_checks[idx].max_counter > 0U) {
+        update_counter(rx_checks, idx, hooks_->get_counter(bus, addr, data, len));
+      } else {
+        rx_checks[idx].wrong_counters = 0U;
+      }
+      if (rx_checks[idx].quality_flag) {
+        rx_checks[idx].valid_quality_flag = hooks_->get_quality_flag_valid(bus, addr, data, len);
+      } else {
+        rx_checks[idx].valid_quality_flag = true;
+      }
+    }
+    return is_msg_valid(rx_checks, idx);
+  }
+
+  // Exact stock panda/board/safety.h remaining longitudinal checks
+  bool longitudinal_speed_checks(int desired_speed, const LongitudinalLimits& limits) const noexcept {
+    return !get_longitudinal_allowed() && (desired_speed != limits.inactive_speed);
+  }
+
+  bool longitudinal_transmission_rpm_checks(int desired_transmission_rpm,
+                                            const LongitudinalLimits& limits) const noexcept {
+    const bool valid = get_longitudinal_allowed() &&
+                       !max_limit_check(desired_transmission_rpm, limits.max_transmission_rpm, limits.min_transmission_rpm);
+    const bool inactive = (desired_transmission_rpm == limits.inactive_transmission_rpm);
+    return !(valid || inactive);
+  }
+
+  bool longitudinal_interceptor_checks(const uint8_t* data, int len) const noexcept {
+    if (len < 2) return true;
+    return !get_longitudinal_allowed() && (get_byte(data, 0) != 0U || get_byte(data, 1) != 0U);
+  }
+
+  // Exact stock panda/board/safety.h::pcm_cruise_check & relay helpers
+  void pcm_cruise_check(bool cruise_engaged) noexcept {
+    if (!cruise_engaged) {
+      controls_allowed_ = false;
+    }
+    if (cruise_engaged && !cruise_engaged_prev_ &&
+        !relay_malfunction_ && mode_ != SafetyMode::Silent && mode_ != SafetyMode::NoOutput) {
+      controls_allowed_ = true;
+    }
+    cruise_engaged_prev_ = cruise_engaged;
+  }
+
+  void relay_malfunction_set() noexcept {
+    relay_malfunction_ = true;
+    controls_allowed_ = false;
+  }
+
+  void relay_malfunction_reset() noexcept {
+    relay_malfunction_ = false;
+  }
+
+  void set_alternative_experience(int alt_exp) noexcept { alternative_experience_ = alt_exp; }
+  int alternative_experience() const noexcept { return alternative_experience_; }
+
+  bool set_safety_hooks(SafetyMode mode, VehicleSafetyHooks* hooks = nullptr) noexcept {
+    set_vehicle_hooks(mode, hooks);
+    return true;
+  }
+
+  bool safety_rx_hook(int bus, int addr, const uint8_t* data, int len,
+                      RxCheck* rx_checks = nullptr, int rx_checks_len = 0, uint32_t now_us = 0) noexcept {
+    const bool valid = (rx_checks && rx_checks_len > 0)
+                           ? rx_msg_safety_check(bus, addr, data, len, rx_checks, rx_checks_len, now_us)
+                           : true;
+    if (valid) {
+      hooks_->rx_hook(bus, addr, data, len);
+    }
+    return valid;
+  }
+
+  bool safety_tx_hook(int bus, int addr, const uint8_t* data, int len,
+                      const CanMsg* tx_msgs = nullptr, int tx_msgs_len = 0) noexcept {
+    bool whitelisted = (tx_msgs && tx_msgs_len > 0) ? msg_allowed(bus, addr, len, tx_msgs, tx_msgs_len) : true;
+    if (mode_ == SafetyMode::AllOutput || mode_ == SafetyMode::Elm327) {
+      whitelisted = true;
+    }
+    if (mode_ == SafetyMode::Silent || mode_ == SafetyMode::NoOutput) {
+      return false;
+    }
+    return !relay_malfunction_ && whitelisted && hooks_->tx_hook(bus, addr, data, len);
+  }
+
+  bool safety_tx_lin_hook(int lin_num, const uint8_t* data, int len) noexcept {
+    return hooks_->tx_lin_hook(lin_num, data, len);
+  }
+
+  int safety_fwd_hook(int bus, int addr) noexcept {
+    return relay_malfunction_ ? -1 : hooks_->fwd_hook(bus, addr);
+  }
+
   // Exact stock panda/board/safety.h::safety_tick RX freshness & counter watchdog
   bool safety_tick(RxCheck* checks, int len, uint32_t now_us) noexcept {
     bool rx_checks_invalid = false;
@@ -449,6 +674,7 @@ class SafetyModel {
   int valid_steer_req_count_ = 0;
   int invalid_steer_req_count_ = 0;
   int desired_angle_last_ = 0;
+  int alternative_experience_ = 0;
   bool safety_rx_checks_invalid_ = false;
   SampleT torque_driver_{};
   SampleT torque_meas_{};

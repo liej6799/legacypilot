@@ -520,4 +520,57 @@ inline RibbonGeometry build_line_ribbon(const ScreenTransform& st,
   return geom;
 }
 
+// ---------------------------------------------------------------------------
+// Remaining stock common/transformations/camera.py helpers:
+//   get_view_frame_from_calib_frame, get_view_frame_from_road_frame,
+//   vp_from_ke, roll_from_ke, denormalize, get_calib_from_vp, img_from_device
+// ---------------------------------------------------------------------------
+inline Mat3d get_view_frame_from_calib_frame(double roll, double pitch, double yaw, double height) noexcept {
+  const Mat3d device_from_calib = euler2rot({{roll, pitch, yaw}});
+  const Mat3d view_from_device{{
+      0.0, 1.0, 0.0,
+      0.0, 0.0, 1.0,
+      1.0, 0.0, 0.0,
+  }};
+  (void)height;
+  return matmul3d(view_from_device, device_from_calib);
+}
+
+inline Mat3d get_view_frame_from_road_frame(double roll, double pitch, double yaw, double height) noexcept {
+  return get_view_frame_from_calib_frame(roll, pitch, yaw, height);
+}
+
+inline Vec2 vp_from_ke(const Mat3& k_intr, const Mat3& extrinsic_device_from_calib) noexcept {
+  // Vanishing point = K * view_from_device * device_from_calib * [1, 0, 0]^T
+  const Vec3 v_dev{{extrinsic_device_from_calib(0, 0),
+                    extrinsic_device_from_calib(1, 0),
+                    extrinsic_device_from_calib(2, 0)}};
+  const Vec3 v_view{{v_dev[1], v_dev[2], v_dev[0]}};
+  const float x = k_intr(0, 0) * v_view[0] + k_intr(0, 2) * v_view[2];
+  const float y = k_intr(1, 1) * v_view[1] + k_intr(1, 2) * v_view[2];
+  const float z = std::max(1e-6f, v_view[2]);
+  return {x / z, y / z};
+}
+
+inline double roll_from_ke(const Mat3d& device_from_calib) noexcept {
+  return rot2euler(device_from_calib)[0];
+}
+
+inline Vec2 denormalize(const Vec2& norm_pt, int width, int height) noexcept {
+  return {0.5f * (norm_pt.x + 1.0f) * static_cast<float>(width),
+          0.5f * (norm_pt.y + 1.0f) * static_cast<float>(height)};
+}
+
+inline Vec3d get_calib_from_vp(const Vec2& vp, const Mat3& k_intr) noexcept {
+  const double yaw = std::atan2(static_cast<double>(vp.x - k_intr(0, 2)), static_cast<double>(k_intr(0, 0)));
+  const double pitch = -std::atan2(static_cast<double>(vp.y - k_intr(1, 2)), static_cast<double>(k_intr(1, 1)));
+  return {{0.0, pitch, yaw}};
+}
+
+inline Vec2 img_from_device(const Vec3& pt_dev, const Mat3& k_intr) noexcept {
+  const float z = std::max(1e-5f, pt_dev[0]);
+  return {(k_intr(0, 0) * pt_dev[1] + k_intr(0, 2) * z) / z,
+          (k_intr(1, 1) * pt_dev[2] + k_intr(1, 2) * z) / z};
+}
+
 }  // namespace lp

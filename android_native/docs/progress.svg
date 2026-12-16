@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1158" width="1000" height="1158">
   <rect x="0" y="0" width="1000" height="1158" rx="8" fill="#0d1117"/>
   <text x="20" y="29" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#f0f6fc">LegacyPilot Native Android — Bit-Perfect OpenPilot Port Map</text>
-  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 163/163 (100.0%)  ·  Macros/Consts: 58/58  ·  State Vars: 37/37  ·  Functions: 68/68  ·  Services: 17/17 (17 at 100%)</text>
+  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 167/167 (100.0%)  ·  Macros/Consts: 59/59  ·  State Vars: 38/38  ·  Functions: 70/70  ·  Services: 18/18 (18 at 100%)</text>
   <rect x="615" y="17" width="12" height="12" rx="2" fill="#2ea043"/>
-  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (163)</text>
+  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (167)</text>
   <rect x="745" y="17" width="12" height="12" rx="2" fill="#d29922"/>
   <text x="762" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Partial (0)</text>
   <rect x="845" y="17" width="12" height="12" rx="2" fill="#30363d" stroke="#484f58" stroke-width="0.8"/>
@@ -27,9 +27,9 @@
     <rect x="140.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] common :: FirstOrderFilter::{x, alpha, initialized} — Bit-Exact</title></rect>
     <rect x="158.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] common :: Ratekeeper::{interval, next_frame_time, frame, lagging} — Bit-Exact</title></rect>
     <rect x="176.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: rot_from_euler / euler_from_rot / quat2rot / rot2quat — Bit-Exact</title></rect>
-    <rect x="194.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: get_warp_matrix / get_view_frame_from_calib_frame — Bit-Exact</title></rect>
+    <rect x="194.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: get_warp_matrix / get_view_frame_from_calib_frame / get_view_frame_from_road_frame / vp_from_ke / roll_from_ke / denormalize / get_calib_from_vp / img_from_device — Bit-Exact</title></rect>
     <rect x="212.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: FirstOrderFilter::{update, update_alpha} — Bit-Exact</title></rect>
-    <rect x="230.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: Ratekeeper::{keep_time, monitor_time} — Bit-Exact</title></rect>
+    <rect x="230.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: Ratekeeper::{keep_time, monitor_time} + set_core_affinity / set_realtime_priority / config_realtime_process — Bit-Exact</title></rect>
   </g>
   <g>
     <title>camerad: 7/7 bit-exact (100%), 0 partial, 0 remaining</title>
@@ -100,7 +100,7 @@
     <rect x="429.3" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] sensord :: ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED + MAGNETIC_FIELD + AMBIENT_TEMPERATURE reader — Bit-Exact</title></rect>
     <rect x="447.3" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] sensord :: Sensor timestamp to CLOCK_MONOTONIC alignment — Bit-Exact</title></rect>
   </g>
-  <text x="20" y="366" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Supervision &amp; UI  <tspan fill="#3fb950" font-weight="600">(12/12 · 100%)</tspan></text>
+  <text x="20" y="366" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Supervision &amp; UI  <tspan fill="#3fb950" font-weight="600">(15/15 · 100%)</tspan></text>
   <g>
     <title>managerd: 6/6 bit-exact (100%), 0 partial, 0 remaining</title>
     <rect x="20.0" y="376.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
@@ -126,8 +126,19 @@
     <rect x="375.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] ui :: UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib} — Bit-Exact</title></rect>
     <rect x="393.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: GlRenderer EGL window + offscreen Pbuffer context — Bit-Exact</title></rect>
     <rect x="411.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: HarfBuzz OpenType GPOS kerning atlas + text layout — Bit-Exact</title></rect>
-    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome, Settings (12 threads) — Bit-Exact</title></rect>
+    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (14-thread grid), DM face icon — Bit-Exact</title></rect>
     <rect x="447.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Render uiPlan MPC trajectory path — Bit-Exact</title></rect>
+  </g>
+  <g>
+    <title>soundd: 3/3 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="670.7" y="376.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="682.7" y="398.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">soundd</text>
+    <text x="968.0" y="398.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">3/3 (100%)</text>
+    <rect x="682.7" y="406.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="682.7" y="406.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="682.7" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] soundd :: AudibleAlert enum (engage, disengage, refuse, prompt, promptRepeat, promptDistracted, warningSoft, warningImmediate) — Bit-Exact</title></rect>
+    <rect x="700.7" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] soundd :: AAudioStream + ToneSegment envelope synthesizer + current_alert_ / active_segment_ — Bit-Exact</title></rect>
+    <rect x="718.7" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] soundd :: Sound::update (plays/repeats stock alert tones on ControlsStateMsg::audible_alert changes) — Bit-Exact</title></rect>
   </g>
   <text x="20" y="494" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Thermal &amp; Power  <tspan fill="#3fb950" font-weight="600">(10/10 · 100%)</tspan></text>
   <g>
@@ -140,13 +151,13 @@
     <rect x="32.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: TEMP_TAU = 5.0, CURRENT_TAU = 15.0, DISCONNECT_TIMEOUT = 5.0 — Bit-Exact</title></rect>
     <rect x="50.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: THERMAL_BANDS: Green(None,80), Yellow(75,96), Red(88,107), Danger(94,None) — Bit-Exact</title></rect>
     <rect x="68.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: OFFROAD_DANGER_TEMP = 70.0 (EON) / 75.0 (TICI) — Bit-Exact</title></rect>
-    <rect x="86.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000 — Bit-Exact</title></rect>
+    <rect x="86.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000, PANDA_STATES_TIMEOUT=1000 — Bit-Exact</title></rect>
     <rect x="104.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] thermald :: off_ts_filter, all_ts_filter, thermal_status — Bit-Exact</title></rect>
     <rect x="122.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] thermald :: PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time} — Bit-Exact</title></rect>
     <rect x="140.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: read_tz / read_thermal / battery / meminfo / statvfs — Bit-Exact</title></rect>
     <rect x="158.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: update_temperatures (hysteresis state machine) — Bit-Exact</title></rect>
-    <rect x="176.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown} — Bit-Exact</title></rect>
-    <rect x="194.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: set_offroad_alert_if_changed — Bit-Exact</title></rect>
+    <rect x="176.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown, legacy_should_disable_charging, legacy_should_shutdown} — Bit-Exact</title></rect>
+    <rect x="194.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: set_offroad_alert_if_changed (live ParamsStore + HomeOffroad banners) — Bit-Exact</title></rect>
   </g>
   <text x="20" y="622" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Radar &amp; Planning  <tspan fill="#3fb950" font-weight="600">(28/28 · 100%)</tspan></text>
   <g>
@@ -201,7 +212,7 @@
     <rect x="916.7" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] plannerd (MPC) :: LongitudinalPlanner::{parse_model, update, publish} — Bit-Exact</title></rect>
     <rect x="934.7" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] plannerd (MPC) :: plannerd::{cumtrapz, publish_ui_plan} — Bit-Exact</title></rect>
   </g>
-  <text x="20" y="750" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Controls &amp; Safety  <tspan fill="#3fb950" font-weight="600">(32/32 · 100%)</tspan></text>
+  <text x="20" y="750" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Controls &amp; Safety  <tspan fill="#3fb950" font-weight="600">(33/33 · 100%)</tspan></text>
   <g>
     <title>controlsd: 20/20 bit-exact (100%), 0 partial, 0 remaining</title>
     <rect x="20.0" y="760.0" width="309.3" height="96.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
@@ -211,19 +222,19 @@
     <rect x="32.0" y="790.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
     <rect x="32.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: SOFT_DISABLE_TIME = 3 (300 ticks @ 100 Hz), STARTUP_GRACE = 5 s (500 ticks) — Bit-Exact</title></rect>
     <rect x="50.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: OUT_OF_SPACE &lt; 7%, LOW_MEMORY &gt; 90%, MIN_CORE_FREQ = 14 Hz — Bit-Exact</title></rect>
-    <rect x="68.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: ET flags (10): ENABLE, PRE_ENABLE, OVERRIDE_LAT/LONG, NO_ENTRY, WARNING, USER/SOFT/IMMEDIATE_DISABLE, PERMANENT — Bit-Exact</title></rect>
+    <rect x="68.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: ET flags (10) + ALL 94/94 stock EventName definitions (events.py) — Bit-Exact</title></rect>
     <rect x="86.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: LDW_MIN_SPEED = 31*MPH_TO_MS, LANE_DEPARTURE_THRESHOLD = 0.1, MIN_LATERAL_CONTROL_SPEED = 0.3 — Bit-Exact</title></rect>
     <rect x="104.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: V_CRUISE_MIN=8, V_CRUISE_MAX=145, V_CRUISE_UNSET=255, V_CRUISE_INITIAL=40, V_CRUISE_INITIAL_EXP=55, IMPERIAL_INCREMENT=1.6, MAX_LATERAL_JERK=5.0, CRUISE_LONG_PRESS=50 — Bit-Exact</title></rect>
     <rect x="122.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: ACCELERATION_DUE_TO_GRAVITY = 9.8, LOW_SPEED_X=[0,10,20,30], LOW_SPEED_Y=[15,13,10,5], STEER_ANGLE_SATURATION_THRESHOLD=2.5 — Bit-Exact</title></rect>
-    <rect x="140.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: Controls::{state (5 states), soft_disable_timer, mismatch_counter, active, enabled, engageable, controls_allowed} — Bit-Exact</title></rect>
-    <rect x="158.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: AlertManager::{alerts[alert_type] -&gt; AlertEntry(start_frame, end_frame, priority, duration)} — Bit-Exact</title></rect>
+    <rect x="140.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: Controls::{state (5 states), soft_disable_timer, mismatch_counter, distance_traveled, cruise_mismatch_counter, last_blinker_frame, last_steering_pressed_frame, active, enabled, engageable, controls_allowed} — Bit-Exact</title></rect>
+    <rect x="158.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: AlertManager::{alerts[alert_type] -&gt; AlertEntry(visual_alert, audible_alert, alert_rate, priority, duration)} — Bit-Exact</title></rect>
     <rect x="176.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: VehicleModel::{m, j, l, aF, aR, chi, cF, cR, sR} — Bit-Exact</title></rect>
     <rect x="194.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: PIDController::{p, i, d, f, control, i_unwind_rate, i_rate, pos_limit, neg_limit} — Bit-Exact</title></rect>
     <rect x="212.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: LongControl::{long_control_state (off/pid/stopping/starting), pid, v_pid, last_output_accel} — Bit-Exact</title></rect>
     <rect x="230.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: LatControl::{sat_count, sat_limit, steer_max} + PID/Torque/INDI/LQR/Angle internal states — Bit-Exact</title></rect>
     <rect x="248.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: VCruiseHelper::{v_cruise_kph, v_cruise_cluster_kph, button_timers, button_change_states} — Bit-Exact</title></rect>
-    <rect x="266.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: Controls::{update_events (core health + Panda safetyModel/Param/RxChecks mismatch + relayMalfunction + usbError + canBusMissing/canError), state_transition (5 states), controls_mismatch_guard} — Bit-Exact</title></rect>
-    <rect x="284.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: AlertManager::{add_many, process_alerts} + Events::{add, clear, contains, update_creation_timers, create_alerts} — Bit-Exact</title></rect>
+    <rect x="266.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: Controls::{data_sample, update_events (all 94 events + LDW + core/Panda health), state_transition (5 states), state_control -&gt; CarControlMsg} — Bit-Exact</title></rect>
+    <rect x="284.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: AlertManager::{add_many, process_alerts} + Events::{add, add_stock, add_from_msg, to_msg, contains, update_creation_timers, create_alerts} — Bit-Exact</title></rect>
     <rect x="32.0" y="822.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: VehicleModel::{update_params, steady_state_sol, calc_curvature, curvature_factor, get_steer_from_curvature, roll_compensation, yaw_rate, kin_ss_sol, dyn_ss_sol, calc_slip_factor} — Bit-Exact</title></rect>
     <rect x="50.0" y="822.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: PIDController::{k_p, k_i, k_d, error_integral, reset, update} — Bit-Exact</title></rect>
     <rect x="68.0" y="822.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: LongControl::{long_control_state_trans, reset, update} — Bit-Exact</title></rect>
@@ -231,24 +242,25 @@
     <rect x="104.0" y="822.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: drive_helpers::{VCruiseHelper, apply_deadzone, apply_center_deadzone, rate_limit, get_lag_adjusted_curvature, clip_curvature, get_friction} — Bit-Exact</title></rect>
   </g>
   <g>
-    <title>safety_model: 12/12 bit-exact (100%), 0 partial, 0 remaining</title>
+    <title>safety_model: 13/13 bit-exact (100%), 0 partial, 0 remaining</title>
     <rect x="345.3" y="760.0" width="309.3" height="96.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
     <text x="357.3" y="782.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">safety_model</text>
-    <text x="642.7" y="782.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">12/12 (100%)</text>
+    <text x="642.7" y="782.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">13/13 (100%)</text>
     <rect x="357.3" y="790.0" width="285.3" height="4" rx="2" fill="#21262d"/>
     <rect x="357.3" y="790.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
     <rect x="357.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: SAFETY_SILENT = 0, SAFETY_ELM327 = 3, SAFETY_ALLOUTPUT = 17, SAFETY_NOOUTPUT = 19 (vehicle modes blank) — Bit-Exact</title></rect>
     <rect x="375.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: HEARTBEAT_MAX_LOST_SEC = 2, MAX_SAMPLE_VALS = 6, VEHICLE_SPEED_FACTOR = 100.0 — Bit-Exact</title></rect>
-    <rect x="393.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1 — Bit-Exact</title></rect>
+    <rect x="393.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1, ALT_EXP_* (5 flags), GET_BYTE/BYTES/BIT/FLAG — Bit-Exact</title></rect>
     <rect x="411.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] safety_model :: controls_allowed, relay_malfunction, gas_pressed(_prev), brake_pressed(_prev), cruise_engaged_prev, heartbeat_lost_ticks — Bit-Exact</title></rect>
     <rect x="429.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] safety_model :: desired_torque_last, rt_torque_last, ts_torque_check_last, valid/invalid_steer_req_count, torque_driver, torque_meas — Bit-Exact</title></rect>
     <rect x="447.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] safety_model :: desired_angle_last, angle_meas (SampleT), vehicle_speed (SampleT) — Bit-Exact</title></rect>
-    <rect x="465.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: BlankNoOutputHooks (rx/tx/fwd fail-closed) — Bit-Exact</title></rect>
+    <rect x="465.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: BlankNoOutputHooks + set_safety_hooks / safety_rx_hook / safety_tx_hook / safety_tx_lin_hook / safety_fwd_hook — Bit-Exact</title></rect>
     <rect x="483.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: max_limit_check / rt_rate_limit_check / dist_to_meas_check / driver_limit_check — Bit-Exact</title></rect>
     <rect x="501.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: steer_torque_cmd_checks — Bit-Exact</title></rect>
-    <rect x="519.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: get_longitudinal_allowed / longitudinal_{accel,gas,brake}_checks — Bit-Exact</title></rect>
-    <rect x="537.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: generic_rx_checks (cruise rising edge, brake disengage) + 1 Hz heartbeat watchdog — Bit-Exact</title></rect>
-    <rect x="555.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: steer_angle_cmd_checks / update_sample / reset_sample / safety_tick — Bit-Exact</title></rect>
+    <rect x="519.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: get_longitudinal_allowed / longitudinal_{accel,gas,brake,speed,transmission_rpm,interceptor}_checks — Bit-Exact</title></rect>
+    <rect x="537.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: generic_rx_checks / pcm_cruise_check / relay_malfunction_{set,reset} / 1 Hz heartbeat watchdog — Bit-Exact</title></rect>
+    <rect x="555.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: rx_msg_safety_check / msg_allowed / get_addr_check_index / update_counter / update_addr_timestamp / is_msg_valid / gen_crc_lookup_table_{8,16} — Bit-Exact</title></rect>
+    <rect x="573.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: steer_angle_cmd_checks / update_sample / reset_sample / safety_tick — Bit-Exact</title></rect>
   </g>
   <text x="20" y="896" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Localization &amp; Online Learning  <tspan fill="#3fb950" font-weight="600">(22/22 · 100%)</tspan></text>
   <g>
@@ -265,8 +277,8 @@
     <rect x="104.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] locationd :: LiveKalman 22-state ESKF: ECEF_POS(3), ECEF_ORIENT(4), ECEF_VEL(3), ANG_VEL(3), GYRO_BIAS(3), ACCEL(3), ACC_BIAS(3) — Bit-Exact</title></rect>
     <rect x="122.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] locationd :: Localizer::{calib, device_from_calib, calib_from_device, posenet_stds[40], reset_tracker, device_fell, gps_mode, standstill} — Bit-Exact</title></rect>
     <rect x="140.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: LiveKalman (Rednose C++/Eigen predict + observe + rewind) — Bit-Exact</title></rect>
-    <rect x="158.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok} — Bit-Exact</title></rect>
-    <rect x="176.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, input_fake_gps_observations} — Bit-Exact</title></rect>
+    <rect x="158.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: Localizer::{reset_kalman, finite_check, time_check, is_timestamp_valid, update_reset_tracker, determine_gps_mode, are_inputs_ok, observation_timings_invalid_reset, critical_services_valid, configure_gnss_source} — Bit-Exact</title></rect>
+    <rect x="176.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: Localizer::{handle_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, handle_gnss, input_fake_gps_observations} — Bit-Exact</title></rect>
     <rect x="194.0" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] locationd :: Localizer::build_live_location (orientationNED, angularVelocityCalibrated, posenetOK, sensorsOK, inputsOK) — Bit-Exact</title></rect>
   </g>
   <g>
@@ -314,8 +326,8 @@
     <rect x="140.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, up_to_date, get_state, get_can_state} — Bit-Exact</title></rect>
     <rect x="158.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications} — Bit-Exact</title></rect>
     <rect x="176.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive} — Bit-Exact</title></rect>
-    <rect x="194.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} (100 Hz paced CAN + 2 Hz health/heartbeat) — Bit-Exact</title></rect>
-    <rect x="212.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx} — Bit-Exact</title></rect>
+    <rect x="194.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{can_recv_thread, can_send_thread, panda_state_thread, CanMonitor} + multi-Panda bus_offset (100 Hz paced CAN + 2 Hz health/heartbeat) — Bit-Exact</title></rect>
+    <rect x="212.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd::{safety_setter_thread, send_peripheral_state, peripheral_control_thread, sync_time, check_all_connected, panda_sort_cmp, PigeonUbx::{init,send_with_ack,wait_for_ack,receive_serial}} + pandad::{reset, read_panda_logs, flash_panda} — Bit-Exact</title></rect>
   </g>
-  <text x="20" y="1150" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, pandad, boardd) intentionally left blank (NO_OUTPUT).</text>
+  <text x="20" y="1150" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, opendbc/can, OEM safety_*.h) intentionally left blank (NO_OUTPUT).</text>
 </svg>

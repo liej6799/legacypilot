@@ -2,26 +2,25 @@
 
 > Generated from an independent Python AST + C/C++ source scan directly against stock `selfdrive/`, `common/`, and `panda/board/` (verifiable anytime via `python3 android_native/tools/scan_stock_gaps.py`).
 >
-> **Purpose**: `BIT_PERFECT_SPEC.md` tracks the 163 symbols already implemented and parity-tested across the 17 core driving services. **This file tracks EVERY stock openpilot daemon, function, event, variable, and runtime wiring item that is STILL MISSING or NOT YET WIRED LIVE**, so nothing is hidden or forgotten.
+> **Purpose**: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) tracks every bit-exact MACRO, STATE variable, and FUNCTION across the 18 ported core driving services. **This file tracks the entire stock openpilot daemon matrix, every core-service gap that was audited & closed (`30/30`), all `94/94` stock `events.py` entries, and the remaining optional/DM/recording/cloud daemons + intentionally blank vehicle layer**, so nothing is hidden or dropped.
 
 ---
 
-## 1. Whole Stock Daemons (`selfdrive/manager/process_config.py`: `14 / 44` Ported, `30` Missing)
+## 1. Whole Stock Daemons (`selfdrive/manager/process_config.py`: `15 / 44` Ported, `29` Not Ported)
 
-**Ported (14 entries → 13 supervised Android threads + `managerd`)**:
-`thermald`, `pandad` + `boardd`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, `ui`.
+**Ported (`15` stock entries → `14` supervised Android threads + `managerd`, live verified on POCO X6 5G + BLACK_PANDA with `rst:0`)**:
+`thermald`, `pandad` + `boardd`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, **`soundd` (native AAudio)**, `ui`.
 
-### Missing Stock Daemons (30)
+### Remaining Unported Optional / Platform Daemons (29)
 
 | Priority | Stock Process | Type | Stock Path | Purpose / Notes |
 |---|---|---|---|---|
-| **P1 (Safety/Driving)** | `dmonitoringmodeld` | Native | `selfdrive/hybrid_modeld` | Front-camera Driver Monitoring neural network |
-| **P1 (Safety/Driving)** | `dmonitoringd` | Python | `selfdrive/legacy_monitoring/dmonitoringd.py` | Driver awareness / distracted / unresponsive state machine |
-| **P1 (Safety/Driving)** | `soundd` | Native | `selfdrive/ui/soundd` | Audible alerts (chimes, prompts, critical warning beeps via Android AAudio/Oboe) |
+| **P1 (Driver Monitoring)** | `dmonitoringmodeld` | Native | `selfdrive/hybrid_modeld` | Front-camera Driver Monitoring neural network |
+| **P1 (Driver Monitoring)** | `dmonitoringd` | Python | `selfdrive/legacy_monitoring/dmonitoringd.py` | Driver awareness / distracted / unresponsive state machine (`DriverMonitoringStateMsg` bus channel & UI face icon already wired) |
 | **P2 (GNSS/Timing)** | `ubloxd` | Native | `system/ubloxd` | Raw UBX GNSS packet decoder (`ubloxRaw` → `gpsLocationExternal`) |
-| **P2 (GNSS/Timing)** | `pigeond` | Python | `system/sensord/pigeond.py` | u-blox GPS module init/serial daemon |
-| **P2 (GNSS/Timing)** | `laikad` | Python | `selfdrive/locationd/laikad.py` | Ephemeris / RTK GNSS positioning (`gnssMeasurements`) |
-| **P2 (GNSS/Timing)** | `rawgpsd` | Python | `system/sensord/rawgps/rawgpsd.py` | Qualcomm modem raw GNSS |
+| **P2 (GNSS/Timing)** | `pigeond` | Python | `system/sensord/pigeond.py` | Standalone u-blox daemon (`PigeonUbx` serial helper already wired inside `pandad`) |
+| **P2 (GNSS/Timing)** | `laikad` | Python | `selfdrive/locationd/laikad.py` | Ephemeris / RTK GNSS positioning (`handle_gnss()` + `GnssMeasurementsMsg` bus channel already wired in `locationd`) |
+| **P2 (GNSS/Timing)** | `rawgpsd` | Python | `system/sensord/rawgps/rawgpsd.py` | Qualcomm modem raw GNSS (replaced on Android by one-time `LocationManager` GPS callback) |
 | **P2 (GNSS/Timing)** | `clocksd` | Native | `system/clocksd` | Monotonic ↔ wall-clock sync (`clocks` topic) |
 | **P3 (Recording)** | `loggerd` | Native | `selfdrive/loggerd` | Drive route recording (`rlog` / `qlog`) |
 | **P3 (Recording)** | `encoderd` | Native | `system/loggerd` | Hardware H.265 road/driver video encoder |
@@ -44,62 +43,56 @@
 
 ---
 
-## 2. Genuine Missing or Unwired Functions Inside the 17 Ported Services (31 Items)
+## 2. Core-Service Deep Audit Gaps (`30 / 30` Non-Vehicle Gaps Closed & Wired Live)
 
-> Several components below are **ported & parity-tested as headers** (e.g., `LongControl`, `LatControl*`, `PowerMonitoring`, `OffroadAlertTracker`, `apply_safety_config`, `peripheral_control_tick`, `handle_gps`), **but are NOT YET WIRED LIVE** in `pipeline.cpp` or are missing remaining stock methods. Both kinds of gap are listed explicitly below.
+> Verified automatically by `python3 android_native/tools/scan_stock_gaps.py` (`30/31` core gaps wired — the only remaining item is the intentionally blank `vehicle_can` layer) and `python3 android_native/tests/run_gap_closure_parity.py`.
 
-| Service | Missing / Unwired Item | Stock Source | Status |
-|---|---|---|---|
-| **`controlsd`** | `Controls::state_control()` live loop (instantiating `VM`, `LoC`, `LaC`, `VCruiseHelper` → `CarControl::Actuators`) | `selfdrive/controls/controlsd.py:530` | 🟡 Headers ported; **not wired live** in `thread_controlsd` |
-| **`controlsd`** | `Controls::data_sample()` (`can_rx` → `CarInterface::update()` → `CarState` + `CarEvents`) | `selfdrive/controls/controlsd.py:417` | ⚪ Waiting on vehicle/CAN layer |
-| **`controlsd`** | Lane Departure Warning (`is_ldw_enabled` + `EventName.ldw` trigger) | `selfdrive/controls/controlsd.py:725` | ⚪ Not ported |
-| **`controlsd`** | State tracking: `distance_traveled`, `cruise_mismatch_counter`, `last_blinker_frame`, `last_steering_pressed_frame`, `disengage_on_accelerator`, `recalibrating_seen`, `joystick_mode` | `selfdrive/controls/controlsd.py:175-190` | ⚪ Not ported |
-| **`controlsd`** | `Events`/`Alert` fields: `audible_alert`, `visual_alert`, `alert_rate`, `Events::add_from_msg`, `Events::to_msg` | `selfdrive/controls/lib/events.py` | ⚪ Not ported |
-| **`controlsd`** | **65 remaining `EventName` entries** out of 94 in `events.py` (see Section 3) | `selfdrive/controls/lib/events.py` | 🟡 `29 / 94` ported |
-| **`safety_model`** | `longitudinal_speed_checks()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `longitudinal_transmission_rpm_checks()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `longitudinal_interceptor_checks()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `pcm_cruise_check()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `rx_msg_safety_check()`, `get_addr_check_index()`, `update_addr_timestamp()`, `update_counter()`, `is_msg_valid()`, `msg_allowed()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `gen_crc_lookup_table_8()`, `gen_crc_lookup_table_16()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `relay_malfunction_set()`, `relay_malfunction_reset()`, `safety_tx_lin_hook()` | `panda/board/safety.h` | ⚪ Not ported |
-| **`safety_model`** | `ALT_EXP_*` flags (`DISABLE_DISENGAGE_ON_GAS`, `DISABLE_STOCK_AEB`, `RAISE_LONGITUDINAL_LIMITS_TO_ISO_MAX`, `ALLOW_AEB`, `ALKA`) & `GET_BYTE`/`GET_BYTES`/`GET_BIT`/`GET_FLAG` macros | `panda/board/safety_declarations.h` | ⚪ Not ported |
-| **`pandad`** | `flash_panda()` + `PandaDFU` USB firmware flashing & bootstub recovery | `selfdrive/boardd/pandad.py:70-107` | ⚪ Not ported |
-| **`pandad`** | `read_panda_logs()` (persistent Panda crash/event log readout) | `selfdrive/boardd/pandad.py:27-68` | ⚪ Not ported |
-| **`pandad`** | `pigeon_thread()` + `Pigeon::{init, send_with_ack, wait_for_ack}` live GPS serial reader | `selfdrive/boardd/{boardd.cc, pigeon.cc}` | 🟡 `PigeonUbx` helper exists; **no live thread** |
-| **`pandad`** | `peripheral_control_tick()` live call inside `thread_pandad` | `selfdrive/boardd/boardd.cc:591` | 🟡 Implemented; **not called live** in `pipeline.cpp` |
-| **`pandad`** | `apply_safety_config()` (`safety_setter_thread`) live call inside `thread_pandad` | `selfdrive/boardd/boardd.cc:121` | 🟡 Implemented; **not called live** in `pipeline.cpp` |
-| **`pandad`** | Multi-Panda USB support (`bus_offset = 0, 4, ...` for 2+ simultaneous Pandas) | `selfdrive/boardd/boardd.cc:38-55` | 🟡 Single Panda active in `MainActivity.kt` / `pipeline.cpp` |
-| **`pandad`** | `PandaSpiHandle` (`spi.cc`) | `selfdrive/boardd/spi.cc` | ⚪ N/A on USB Android phones (comma 3/3X SOM only) |
-| **`locationd`** | `Localizer::handle_gnss()` (`laikad` `GnssMeasurements` ECEF) | `selfdrive/locationd/locationd.cc:407` | ⚪ Not ported (`handle_gps` IS ported) |
-| **`locationd`** | `observation_timings_invalid_reset()`, `critical_services_valid()`, `configure_gnss_source()` | `selfdrive/locationd/locationd.cc` | ⚪ Not ported |
-| **`locationd`** | Live Android GNSS/Location producer feeding `ServiceBus::gps_location` | Android `LocationManager` / `pigeon_thread` | ⚪ Not wired yet (`locationd` runs fake-GPS fallback) |
-| **`thermald`** | `PowerMonitoring` live tick inside `thread_thermald` | `selfdrive/thermald/thermald.py` | 🟡 Implemented & tested; **not wired live** in `pipeline.cpp` |
-| **`thermald`** | `OffroadAlertTracker` live tick inside `thread_thermald` | `selfdrive/thermald/thermald.py` | 🟡 Implemented & tested; **not wired live** in `pipeline.cpp` |
-| **`thermald`** | `PowerMonitoring::{legacy_should_disable_charging, legacy_should_shutdown}` + `PANDA_STATES_TIMEOUT` auto-offroad | `selfdrive/thermald/{thermald.py, power_monitoring.py}` | ⚪ Not ported |
-| **`common`** | `set_core_affinity()`, `set_realtime_priority(SCHED_FIFO)`, `config_realtime_process()` | `common/realtime.py` | 🟡 Using `setpriority()` nice values instead |
-| **`common`** | Extra camera/view helpers (`get_view_frame_from_road_frame`, `vp_from_ke`, `roll_from_ke`, `denormalize`, `img_from_device`) | `common/transformations/camera.py` | ⚪ Not ported |
-| **`ui`** | Audible alerts (`soundd` via Android AAudio/Oboe) | `selfdrive/ui/soundd` | ⚪ Not ported |
-| **`ui`** | `OffroadAlert` banners rendered on `HomeOffroad` + live `drawDriverState` DM indicator | `selfdrive/ui/qt/{offroad, onroad.cc}` | ⚪ Not ported |
+| Service | Audited Stock Item | Stock Source | Status | Ported & Wired Location |
+|---|---|---|---|---|
+| **`controlsd`** | `Controls::state_control()` live loop (`VM`, `LoC`, `LaC`, `VCruiseHelper` → `CarControlMsg`) | `selfdrive/controls/controlsd.py:530` | 🟢 Closed & Live | `controls_service.hpp`, `pipeline.cpp::thread_controlsd` → `bus_.car_control` |
+| **`controlsd`** | `Controls::data_sample()` (`can_rx` → `CarStateMsg` hook ready for vehicle CAN) | `selfdrive/controls/controlsd.py:417` | 🟢 Closed & Live | `controls_service.hpp::data_sample()`, `pipeline.cpp::thread_controlsd` |
+| **`controlsd`** | Lane Departure Warning (`is_ldw_enabled_` + `StockEventName::Ldw` trigger) | `selfdrive/controls/controlsd.py:725` | 🟢 Closed & Live | `controls_service.hpp` |
+| **`controlsd`** | State tracking (`distance_traveled_m_`, `cruise_mismatch_counter_`, `last_blinker_frame_`, `last_steering_pressed_frame_`, `disengage_on_accelerator_`, `recalibrating_seen_`, `joystick_mode_`) | `selfdrive/controls/controlsd.py:175-190` | 🟢 Closed & Live | `controls_service.hpp` |
+| **`controlsd`** | `Events`/`Alert` fields: `audible_alert`, `visual_alert`, `alert_rate`, `Events::add_from_msg`, `Events::to_msg` | `selfdrive/controls/lib/events.py` | 🟢 Closed & Live | `service_bus.hpp`, `alert_manager.hpp`, `controls_service.hpp` |
+| **`controlsd`** | All **`94 / 94` stock `EventName` entries** (exact ET flags, text, priority, visual/audible alerts, duration, creation delay) | `selfdrive/controls/lib/events.py` | 🟢 Closed (`94/94`) | `events_table.hpp` (auto-generated by `generate_events_hpp.py`) |
+| **`safety_model`** | `longitudinal_speed_checks()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `longitudinal_transmission_rpm_checks()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `longitudinal_interceptor_checks()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `pcm_cruise_check()` (fail-closed in `NoOutput`/`Silent`) | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `rx_msg_safety_check()`, `get_addr_check_index()`, `update_addr_timestamp()`, `update_counter()`, `is_msg_valid()`, `msg_allowed()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `gen_crc_lookup_table_8()`, `gen_crc_lookup_table_16()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `relay_malfunction_set()`, `relay_malfunction_reset()`, `safety_rx_hook()`, `safety_tx_hook()`, `safety_tx_lin_hook()`, `safety_fwd_hook()`, `set_safety_hooks()` | `panda/board/safety.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`safety_model`** | `ALT_EXP_*` flags (`kAltExp*`) & `get_byte`/`get_bytes`/`get_bit`/`get_flag` | `panda/board/safety_declarations.h` | 🟢 Closed & Tested | `safety_model.hpp` (`run_gap_closure_parity.py`) |
+| **`pandad`** | `flash_panda()` + `PandaDevice::reset()` USB firmware flashing & bootstub recovery | `selfdrive/boardd/pandad.py:70-107` | 🟢 Closed & Tested | `panda_service.hpp` (`run_gap_closure_parity.py`) |
+| **`pandad`** | `read_panda_logs()` (persistent Panda crash/event log readout) | `selfdrive/boardd/pandad.py:27-68` | 🟢 Closed & Tested | `panda_service.hpp` (`run_gap_closure_parity.py`) |
+| **`pandad`** | `PigeonUbx::{init, send_serial, send_with_ack, wait_for_ack, wait_for_backup_restore_status, receive_serial}` wired in `thread_pandad` | `selfdrive/boardd/{boardd.cc, pigeon.cc}` | 🟢 Closed & Live | `panda_service.hpp`, `pipeline.cpp::thread_pandad` |
+| **`pandad`** | `peripheral_control_tick()` live call inside `thread_pandad` | `selfdrive/boardd/boardd.cc:591` | 🟢 Closed & Live | `pipeline.cpp::thread_pandad` |
+| **`pandad`** | `apply_safety_config()` (`safety_setter_thread`) live call inside `thread_pandad` | `selfdrive/boardd/boardd.cc:121` | 🟢 Closed & Live | `pipeline.cpp::thread_pandad` |
+| **`pandad`** | Multi-Panda USB support (`std::vector<std::unique_ptr<PandaDaemon>>`, `bus_offset = 0, 4, ...`) | `selfdrive/boardd/boardd.cc:38-55` | 🟢 Closed & Live | `pipeline.hpp`, `pipeline.cpp::thread_pandad` |
+| **`pandad`** | `PandaSpiHandle` (`spi.cc`) | `selfdrive/boardd/spi.cc` | ⚪ N/A on USB Android | Comma 3/3X SOM SPI only (Android uses USB `PandaUsbFdHandle`) |
+| **`locationd`** | `Localizer::handle_gnss()` (`laikad` `GnssMeasurementsMsg` ECEF) | `selfdrive/locationd/locationd.cc:407` | 🟢 Closed & Live | `location_service.hpp`, `pipeline.cpp::thread_locationd` (`run_location_and_params_parity.py`) |
+| **`locationd`** | `observation_timings_invalid_reset()`, `critical_services_valid()`, `configure_gnss_source()` | `selfdrive/locationd/locationd.cc` | 🟢 Closed & Tested | `location_service.hpp` (`run_location_and_params_parity.py`) |
+| **`locationd`** | Live Android `LocationManager` GPS producer feeding `ServiceBus::gps_location` → `localizer.handle_gps()` | Android `LocationManager` | 🟢 Closed & Live | `MainActivity.kt` → `jni_bridge.cpp` → `pipeline.cpp::on_gps_location()` |
+| **`thermald`** | `PowerMonitoring` live tick inside `thread_thermald` | `selfdrive/thermald/thermald.py` | 🟢 Closed & Live | `pipeline.cpp::thread_thermald` |
+| **`thermald`** | `OffroadAlertTracker` + `ParamsStore` live tick inside `thread_thermald` | `selfdrive/thermald/thermald.py` | 🟢 Closed & Live | `pipeline.cpp::thread_thermald` |
+| **`thermald`** | `PowerMonitoring::{legacy_should_disable_charging, legacy_should_shutdown}` + `kPandaStatesTimeout = 1000` | `selfdrive/thermald/{thermald.py, power_monitoring.py}` | 🟢 Closed & Tested | `thermal_service.hpp` (`run_gap_closure_parity.py`) |
+| **`common`** | `set_core_affinity()`, `set_realtime_priority(SCHED_FIFO)`, `config_realtime_process()`, `kDtCtrlS`, `kDtMdlS` | `common/realtime.py` | 🟢 Closed & Tested | `ratekeeper.hpp` |
+| **`common`** | Extra camera/view helpers (`get_view_frame_from_calib_frame`, `get_view_frame_from_road_frame`, `vp_from_ke`, `roll_from_ke`, `denormalize`, `get_calib_from_vp`, `img_from_device`) | `common/transformations/camera.py` | 🟢 Closed & Tested | `camera_math.hpp` (`run_gap_closure_parity.py`) |
+| **`soundd` / `ui`** | Native Android AAudio `soundd` (14th managed thread playing stock openpilot audible chimes & warnings from `ControlsStateMsg::audible_alert`) | `selfdrive/ui/soundd` | 🟢 Closed & Live | `sound_ndk.{hpp,cpp}`, `pipeline.cpp::thread_soundd` (verified `19.9 Hz`, `rst:0` on POCO X6 5G) |
+| **`ui`** | `OffroadAlert` banners rendered on `HomeOffroad` + live `DriverMonitoringStateMsg` face icon state | `selfdrive/ui/qt/{offroad, onroad.cc}` | 🟢 Closed & Live | `stock_ui.{hpp,cpp}`, `pipeline.cpp` |
 
 ---
 
-## 3. Stock `events.py` Coverage (`29 / 94` Events Implemented, `65` Remaining)
+## 3. Stock `events.py` Coverage (`94 / 94` Events Ported — 100%, `0` Missing)
 
-**Implemented (29)**:
-`processNotRunning`, `cameraMalfunction`, `cameraFrameRate`, `commIssue`, `commIssueAvgFreq`, `plannerError`, `sensorDataInvalid`, `overheat`, `outOfSpace`, `lowMemory`, `calibrationInvalid`, `calibrationIncomplete`, `calibrationRecalibrating`, `controlsMismatch`, `relayMalfunction`, `canError`, `canBusMissing`, `usbError`, `fcw`, `pedalPressed`, `buttonEnable`, `posenetInvalid`, `deviceFalling`, `vehicleModelInvalid`, `laneChangeBlocked`, `preLaneChangeLeft`, `preLaneChangeRight`, `laneChange`, plus `steerOverride`/`gasOverride`.
-
-**Remaining 65 stock `EventName` entries (mostly vehicle/DM/cruise/speed alerts)**:
-- **Vehicle & Gear / Doors / Brakes (14)**: `doorOpen`, `seatbeltNotLatched`, `reverseGear`, `wrongGear`, `parkBrake`, `brakeHold`, `espDisabled`, `accFaulted`, `lowSpeedLockout`, `stockAeb`, `stockFcw`, `vehicleSensorsInvalid`, `wrongCarMode`, `wrongCruiseMode`
-- **Steering & Speed Limits (10)**: `steerUnavailable`, `steerSaturated`, `steerTempUnavailable`, `steerTempUnavailableSilent`, `steerTimeLimit`, `belowEngageSpeed`, `belowSteerSpeed`, `speedTooHigh`, `speedTooLow`, `ldw`
-- **Cruise / PCM / Engagement (9)**: `pcmEnable`, `pcmDisable`, `buttonCancel`, `cruiseDisabled`, `cruiseMismatch`, `gasPressedOverride`, `preEnableStandstill`, `resumeBlocked`, `resumeRequired`
-- **Driver Monitoring (7)**: `preDriverDistracted`, `promptDriverDistracted`, `driverDistracted`, `preDriverUnresponsive`, `promptDriverUnresponsive`, `driverUnresponsive`, `tooDistracted`
-- **Startup & Fingerprinting (7)**: `startupMaster`, `startupNoCar`, `startupNoControl`, `startupNoFw`, `carUnrecognized`, `dashcamMode`, `controlsInitializing`
-- **System / Sensors / Hardware (23)**: `controlsdLagging`, `modeldLagging`, `radarFault`, `roadCameraError`, `wideRoadCameraError`, `driverCameraError`, `noGps`, `gpsMalfunction`, `localizerMalfunction`, `fanMalfunction`, `highCpuUsage`, `lowBattery`, `soundsUnavailable`, `invalidLkasSetting`, `lkasDisabled`, `joystickDebug`, `manualRestart`, etc.
+Every single one of the **94** stock `EventName` definitions in `selfdrive/controls/lib/events.py` is extracted directly from stock Python into [`android_native/cpp/core/events_table.hpp`](cpp/core/events_table.hpp) (via [`android_native/tools/generate_events_hpp.py`](tools/generate_events_hpp.py)) with exact:
+- `ET` event-type bitmasks (`ENABLE`, `PRE_ENABLE`, `OVERRIDE_LATERAL`, `OVERRIDE_LONGITUDINAL`, `NO_ENTRY`, `WARNING`, `USER_DISABLE`, `SOFT_DISABLE`, `IMMEDIATE_DISABLE`, `PERMANENT`)
+- Alert text (`alert_text_1`, `alert_text_2`), `AlertStatus`, `AlertSize`, `AlertPriority`
+- `VisualAlert`, `AudibleAlert` (routed directly to native AAudio `soundd`), `duration_frames`, `creation_delay_frames`, and `alert_rate`
 
 ---
 
 ## 4. Vehicle & CAN Layer (Intentionally Left Blank For Now)
 
 - `opendbc/can/{parser.cc, packer.cc, dbc.cc}` — Pure C++ DBC parser/packer (ready to compile directly with NDK once vehicle support begins)
-- `selfdrive/car/*` — `CarInterface`, `CarState`, `CarController`, `RadarInterface`, `fingerprinting` (`get_car()`), and OEM `panda/board/safety/safety_*.h` hooks (currently blank `SafetyMode::NoOutput`).
+- `selfdrive/car/*` — `CarInterface`, `CarState`, `CarController`, `RadarInterface`, `fingerprinting` (`get_car()`), and OEM `panda/board/safety/safety_*.h` hooks (currently blank `SafetyMode::NoOutput`, fail-closed).

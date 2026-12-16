@@ -34,6 +34,9 @@ struct Alert {
   AlertPriority priority = AlertPriority::Lowest;
   uint32_t event_type = 0;  // lp::et::* bit
   int64_t duration = 1;     // frames @ 100 Hz
+  VisualAlert visual_alert = VisualAlert::None;
+  AudibleAlert audible_alert = AudibleAlert::None;
+  double alert_rate = 0.0;
 };
 
 struct AlertEntry {

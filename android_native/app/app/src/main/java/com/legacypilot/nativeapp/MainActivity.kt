@@ -13,6 +13,9 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -61,6 +64,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var pandaInterface: UsbInterface? = null
     private var pandaDeviceName: String? = null
     private var usbReceiverRegistered: Boolean = false
+    private var locationManager: LocationManager? = null
+    private val gpsListener = LocationListener { loc: Location ->
+        if (nativeHandle != 0L) {
+            val spd = loc.speed.toDouble()
+            val brgRad = Math.toRadians(loc.bearing.toDouble())
+            val vn = spd * Math.cos(brgRad)
+            val ve = spd * Math.sin(brgRad)
+            val vAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasVerticalAccuracy())
+                loc.verticalAccuracyMeters.toDouble() else 5.0
+            val sAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasSpeedAccuracy())
+                loc.speedAccuracyMetersPerSecond.toDouble() else 1.0
+            val bAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy())
+                loc.bearingAccuracyDegrees.toDouble() else 10.0
+            nativeOnGpsLocation(
+                nativeHandle, loc.latitude, loc.longitude, loc.altitude,
+                vn, ve, 0.0, loc.bearing.toDouble(),
+                loc.accuracy.toDouble(), vAcc, sAcc, bAcc, 1, loc.time
+            )
+        }
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -88,6 +111,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     if (dev != null && dev.deviceName == pandaDeviceName) {
                         Log.i(TAG, "Panda USB detached: ${dev.deviceName}")
                         closePandaUsb()
+        try { locationManager?.removeUpdates(gpsListener) } catch (_: Throwable) {}
+        locationManager = null
                     }
                 }
             }
@@ -139,6 +164,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
 
         setupPandaUsbHost()
+        setupOptionalGpsHost()
+    }
+
+    private fun setupOptionalGpsHost() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener)
+                locationManager = lm
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun setupPandaUsbHost() {
@@ -189,6 +227,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val mgr = usbManager ?: return
         if (pandaDeviceName == dev.deviceName && pandaConnection != null) return
         closePandaUsb()
+        try { locationManager?.removeUpdates(gpsListener) } catch (_: Throwable) {}
+        locationManager = null
 
         val conn = mgr.openDevice(dev)
         if (conn == null) {
@@ -276,6 +316,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             usbReceiverRegistered = false
         }
         closePandaUsb()
+        try { locationManager?.removeUpdates(gpsListener) } catch (_: Throwable) {}
+        locationManager = null
         if (nativeHandle != 0L) {
             nativeDestroy(nativeHandle)
             nativeHandle = 0L
@@ -297,5 +339,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private external fun nativeOnTouch(handle: Long, action: Int, x: Float, y: Float)
     private external fun nativeOnPandaUsbAttached(handle: Long, fd: Int, serial: String, vid: Int, pid: Int)
     private external fun nativeOnPandaUsbDetached(handle: Long)
+    private external fun nativeOnGpsLocation(
+        handle: Long, lat: Double, lon: Double, alt: Double,
+        vn: Double, ve: Double, vd: Double, bearingDeg: Double,
+        acc: Double, vAcc: Double, spdAcc: Double, brgAcc: Double,
+        flags: Int, unixTsMs: Long
+    )
     private external fun nativeDestroy(handle: Long)
 }
