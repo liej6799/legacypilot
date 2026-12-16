@@ -1,295 +1,304 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1006" width="1000" height="1006">
-  <rect x="0" y="0" width="1000" height="1006" rx="8" fill="#0d1117"/>
-  <text x="20" y="29" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#f0f6fc">LegacyPilot Native Android — OpenPilot Port Map</text>
-  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8b949e">Bit-exact functions: 90/153 (58.8%)  ·  Partial: 4  ·  Remaining: 59  ·  Active services: 12/15 (4 at 100%)</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1030" width="1000" height="1030">
+  <rect x="0" y="0" width="1000" height="1030" rx="8" fill="#0d1117"/>
+  <text x="20" y="29" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#f0f6fc">LegacyPilot Native Android — Bit-Perfect OpenPilot Port Map</text>
+  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 85/152 (55.9%)  ·  Macros/Consts: 36/55  ·  State Vars: 16/35  ·  Functions: 33/62  ·  Services: 13/16 active</text>
   <rect x="615" y="17" width="12" height="12" rx="2" fill="#2ea043"/>
-  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (90)</text>
+  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (85)</text>
   <rect x="735" y="17" width="12" height="12" rx="2" fill="#d29922"/>
-  <text x="752" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Partial (4)</text>
+  <text x="752" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Partial (9)</text>
   <rect x="835" y="17" width="12" height="12" rx="2" fill="#30363d" stroke="#484f58" stroke-width="0.8"/>
-  <text x="852" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Remaining (59)</text>
-  <rect x="20" y="64" width="960" height="10" rx="5" fill="#21262d"/>
-  <rect x="20" y="64" width="564.7" height="10" rx="5" fill="#2ea043"/>
-  <rect x="584.7" y="64" width="25.1" height="10" fill="#d29922"/>
-  <text x="20" y="104" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Vision &amp; GPU Inference  <tspan fill="#8b949e" font-weight="400">(15/19 · 79%)</tspan></text>
+  <text x="852" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Remaining (58)</text>
+  <rect x="20" y="66" width="960" height="10" rx="5" fill="#21262d"/>
+  <rect x="20" y="66" width="536.8" height="10" rx="5" fill="#2ea043"/>
+  <rect x="556.8" y="66" width="56.8" height="10" fill="#d29922"/>
+  <text x="20" y="110" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Core Math, Vision &amp; Inference  <tspan fill="#8b949e" font-weight="400">(27/32 · 84%)</tspan></text>
+  <g>
+    <title>common: 10/12 bit-exact (83%), 0 partial, 2 remaining</title>
+    <rect x="20.0" y="120.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="32.0" y="142.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">common</text>
+    <text x="317.3" y="142.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">10/12 (83%)</text>
+    <rect x="32.0" y="150.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="150.0" width="237.8" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: DT_CTRL = 0.01 (100 Hz) — Bit-Exact</title></rect>
+    <rect x="50.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: DT_MDL = 0.05 (20 Hz) — Bit-Exact</title></rect>
+    <rect x="68.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: DT_TRML = 0.5 (2 Hz) — Bit-Exact</title></rect>
+    <rect x="86.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: MEDMODEL_INPUT_SIZE = (512, 256), MEDMODEL_CY = 47.6 — Bit-Exact</title></rect>
+    <rect x="104.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: EON/TICI fcam &amp; ecam intrinsics + frame sizes — Bit-Exact</title></rect>
+    <rect x="122.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] common :: VIEW_FROM_DEVICE = [[0,1,0],[0,0,1],[1,0,0]] — Bit-Exact</title></rect>
+    <rect x="140.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] common :: FirstOrderFilter::{x, alpha, initialized} — Bit-Exact</title></rect>
+    <rect x="158.0" y="164.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] common :: Ratekeeper::{interval, next_frame_time, frame, lagging} — Remaining</title></rect>
+    <rect x="176.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: rot_from_euler / euler_from_rot / quat2rot / rot2quat — Bit-Exact</title></rect>
+    <rect x="194.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: get_warp_matrix / get_view_frame_from_calib_frame — Bit-Exact</title></rect>
+    <rect x="212.0" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] common :: FirstOrderFilter::{update, update_alpha} — Bit-Exact</title></rect>
+    <rect x="230.0" y="164.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] common :: Ratekeeper::{keep_time, monitor_time} — Remaining</title></rect>
+  </g>
   <g>
     <title>camerad: 7/7 bit-exact (100%), 0 partial, 0 remaining</title>
-    <rect x="20.0" y="114.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
-    <text x="32.0" y="136.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">camerad</text>
-    <text x="317.3" y="136.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">7/7 (100%)</text>
-    <rect x="32.0" y="144.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="144.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
-    <rect x="32.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::enumerate_cameras — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::select_4x3_stream_and_fps — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::AImageReader_ahb_zero_copy — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::acquire_latest_refcounted — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::camera_switch_hot_reload — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::sensor_intrinsics_from_metadata — Bit-Exact Ported</title></rect>
-    <rect x="140.0" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>camerad::roadCameraState_publish — Bit-Exact Ported</title></rect>
+    <rect x="345.3" y="120.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="357.3" y="142.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">camerad</text>
+    <text x="642.7" y="142.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">7/7 (100%)</text>
+    <rect x="357.3" y="150.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="150.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] camerad :: AIMAGE_FORMAT_YUV_420_888, maxImages = 8 — Bit-Exact</title></rect>
+    <rect x="375.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] camerad :: AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | GPU_DATA_BUFFER — Bit-Exact</title></rect>
+    <rect x="393.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] camerad :: SharedCameraFrame {ahb, frame_id, acquired_ns, intrinsics} — Bit-Exact</title></rect>
+    <rect x="411.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] camerad :: RoadCameraStateMsg {frame_id, timestamp_eof_ns, dropped_frames} — Bit-Exact</title></rect>
+    <rect x="429.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] camerad :: enumerate_cameras / select_4x3_stream_and_fps — Bit-Exact</title></rect>
+    <rect x="447.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] camerad :: intrinsics_from_sensor_metadata — Bit-Exact</title></rect>
+    <rect x="465.3" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] camerad :: acquire_latest / hot camera_switch — Bit-Exact</title></rect>
   </g>
   <g>
-    <title>modeld: 8/12 bit-exact (67%), 0 partial, 4 remaining</title>
-    <rect x="345.3" y="114.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="357.3" y="136.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">modeld</text>
-    <text x="642.7" y="136.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">8/12 (67%)</text>
-    <rect x="357.3" y="144.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="144.0" width="190.2" height="4" rx="2" fill="#2ea043"/>
-    <rect x="357.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::compute_model_warp_matrix — Bit-Exact Ported</title></rect>
-    <rect x="375.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::gl_oes_to_warped_ahb_zero_copy — Bit-Exact Ported</title></rect>
-    <rect x="393.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::cl_loadyuv_temporal_shift — Bit-Exact Ported</title></rect>
-    <rect x="411.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::thneed_fp16_opencl_execute — Bit-Exact Ported</title></rect>
-    <rect x="429.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::opencl_program_binary_cache — Bit-Exact Ported</title></rect>
-    <rect x="447.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::parse_position_lanes_edges — Bit-Exact Ported</title></rect>
-    <rect x="465.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::parse_pose_cameraOdometry — Bit-Exact Ported</title></rect>
-    <rect x="483.3" y="158.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>modeld::parse_lead0_mean — Bit-Exact Ported</title></rect>
-    <rect x="501.3" y="158.0" width="15" height="15" rx="2.5" fill="#30363d"><title>modeld::parse_velocity_and_accel_33 — Remaining to Port</title></rect>
-    <rect x="519.3" y="158.0" width="15" height="15" rx="2.5" fill="#30363d"><title>modeld::parse_orientation_and_rate_33 — Remaining to Port</title></rect>
-    <rect x="537.3" y="158.0" width="15" height="15" rx="2.5" fill="#30363d"><title>modeld::parse_meta_desireState_8 — Remaining to Port</title></rect>
-    <rect x="555.3" y="158.0" width="15" height="15" rx="2.5" fill="#30363d"><title>modeld::parse_leadsV3_stds_and_lead1 — Remaining to Port</title></rect>
+    <title>modeld: 10/13 bit-exact (77%), 1 partial, 2 remaining</title>
+    <rect x="670.7" y="120.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="682.7" y="142.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">modeld</text>
+    <text x="968.0" y="142.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">10/13 (77%)</text>
+    <rect x="682.7" y="150.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="682.7" y="150.0" width="219.5" height="4" rx="2" fill="#2ea043"/>
+    <rect x="902.2" y="150.0" width="21.9" height="4" fill="#d29922"/>
+    <rect x="682.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] modeld :: TRAJECTORY_SIZE = 33, MODEL_FREQ = 20 — Bit-Exact</title></rect>
+    <rect x="700.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] modeld :: DESIRE_LEN = 8, DESIRE_PRED_LEN = 4, TRAFFIC_CONVENTION_LEN = 2 — Bit-Exact</title></rect>
+    <rect x="718.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] modeld :: PLAN_MHP_N = 5, LEAD_MHP_N = 2, LEAD_TRAJ_LEN = 6, LEAD_MHP_SELECTION = 3 — Bit-Exact</title></rect>
+    <rect x="736.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] modeld :: OUTPUT_SIZE = 5960, TEMPORAL_SIZE = 512, NET_OUTPUT_SIZE = 6472 — Bit-Exact</title></rect>
+    <rect x="754.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] modeld :: T_IDXS[33] = 10*(i/32)^2, X_IDXS[33] = 192*(i/32)^2 — Bit-Exact</title></rect>
+    <rect x="772.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] modeld :: input_imgs [1,12,128,256], desire [1,8], traffic_convention [1,2], initial_state [1,512] — Bit-Exact</title></rect>
+    <rect x="790.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] modeld :: ModelOutput binary struct (plans, lane_lines, road_edges, leads, meta, pose) — Bit-Exact</title></rect>
+    <rect x="808.7" y="164.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] modeld :: ParsedDrivingOutput::{velocity[33], acceleration[33], orientation[33], orientation_rate[33]} — Remaining</title></rect>
+    <rect x="826.7" y="164.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[STATE] modeld :: ParsedDrivingOutput::{desire_state[8], leads_v3[2] mean+std+prob} — Partial</title></rect>
+    <rect x="844.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] modeld :: loadyuv.cl temporal shift + YUV420 planar pack — Bit-Exact</title></rect>
+    <rect x="862.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] modeld :: Thneed::execute + OpenCL program binary disk cache — Bit-Exact</title></rect>
+    <rect x="880.7" y="164.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] modeld :: parse_model_output (path, laneLines, roadEdges, pose) — Bit-Exact</title></rect>
+    <rect x="898.7" y="164.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] modeld :: parse_model_output (velocity, accel, orientation, orientationRate, meta.desireState, leadsV3[0..1] stds) — Remaining</title></rect>
   </g>
-  <text x="20" y="230" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Calibration &amp; Sensors  <tspan fill="#8b949e" font-weight="400">(14/17 · 82%)</tspan></text>
+  <text x="20" y="238" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Calibration &amp; Sensors  <tspan fill="#8b949e" font-weight="400">(13/16 · 81%)</tspan></text>
   <g>
-    <title>calibrationd: 11/11 bit-exact (100%), 0 partial, 0 remaining</title>
-    <rect x="20.0" y="240.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
-    <text x="32.0" y="262.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">calibrationd</text>
-    <text x="317.3" y="262.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">11/11 (100%)</text>
-    <rect x="32.0" y="270.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="270.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
-    <rect x="32.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::is_calibration_valid — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::sanity_clip — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::moving_avg_with_linear_decay — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::reset — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::get_valid_idxs — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::update_status — Bit-Exact Ported</title></rect>
-    <rect x="140.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::handle_v_ego — Bit-Exact Ported</title></rect>
-    <rect x="158.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::get_smooth_rpy — Bit-Exact Ported</title></rect>
-    <rect x="176.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::handle_cam_odom — Bit-Exact Ported</title></rect>
-    <rect x="194.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::Calibrator::get_msg_and_persist — Bit-Exact Ported</title></rect>
-    <rect x="212.0" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>calibrationd::IntrinsicCalibrator_9x6_Zhang_LM — Bit-Exact Ported</title></rect>
+    <title>calibrationd: 10/10 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="20.0" y="248.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="32.0" y="270.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">calibrationd</text>
+    <text x="317.3" y="270.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">10/10 (100%)</text>
+    <rect x="32.0" y="278.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="278.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] calibrationd :: MIN_SPEED_FILTER = 15 * MPH_TO_MS (6.7056 m/s) — Bit-Exact</title></rect>
+    <rect x="50.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] calibrationd :: MAX_VEL_ANGLE_STD = rad(0.25), MAX_YAW_RATE_FILTER = rad(2.0) — Bit-Exact</title></rect>
+    <rect x="68.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] calibrationd :: MAX_HEIGHT_STD = exp(-3.5), SMOOTH_CYCLES = 10, BLOCK_SIZE = 100 — Bit-Exact</title></rect>
+    <rect x="86.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] calibrationd :: INPUTS_NEEDED = 5, INPUTS_WANTED = 50, MAX_ALLOWED_SPREAD = rad(2.0) — Bit-Exact</title></rect>
+    <rect x="104.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] calibrationd :: RPY_INIT=[0,0,0], HEIGHT_INIT=1.22, PITCH_LIMITS=[-0.09074,0.17], YAW_LIMITS=[-0.06912,0.06912] — Bit-Exact</title></rect>
+    <rect x="122.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] calibrationd :: rpys[50][100][3], heights[50][100], valid_blocks, idx, block_idx, smooth_from, cal_status, v_ego — Bit-Exact</title></rect>
+    <rect x="140.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] calibrationd :: is_calibration_valid / sanity_clip / moving_avg_with_linear_decay — Bit-Exact</title></rect>
+    <rect x="158.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] calibrationd :: Calibrator::{reset, get_valid_idxs, update_status, handle_v_ego, get_smooth_rpy, handle_cam_odom} — Bit-Exact</title></rect>
+    <rect x="176.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] calibrationd :: Calibrator::{get_msg, send_data (4 Hz), persist LiveCalibration} — Bit-Exact</title></rect>
+    <rect x="194.0" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] calibrationd :: Internal Camera Intrinsics 9x6 Board Calibrator (ChESS + Zhang + LM) — Bit-Exact</title></rect>
   </g>
   <g>
     <title>sensord: 3/6 bit-exact (50%), 1 partial, 2 remaining</title>
-    <rect x="345.3" y="240.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="357.3" y="262.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">sensord</text>
-    <text x="642.7" y="262.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">3/6 (50%)</text>
-    <rect x="357.3" y="270.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="270.0" width="142.7" height="4" rx="2" fill="#2ea043"/>
-    <rect x="500.0" y="270.0" width="47.6" height="4" fill="#d29922"/>
-    <rect x="357.3" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>sensord::ASensorManager_gyroscope_100Hz — Bit-Exact Ported</title></rect>
-    <rect x="375.3" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>sensord::ASensorManager_accelerometer_100Hz — Bit-Exact Ported</title></rect>
-    <rect x="393.3" y="284.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>sensord::imu_sensor_bus_publish — Bit-Exact Ported</title></rect>
-    <rect x="411.3" y="284.0" width="15" height="15" rx="2.5" fill="#30363d"><title>sensord::uncalibrated_gyro_bias_stream — Remaining to Port</title></rect>
-    <rect x="429.3" y="284.0" width="15" height="15" rx="2.5" fill="#30363d"><title>sensord::magnetometer_stream — Remaining to Port</title></rect>
-    <rect x="447.3" y="284.0" width="15" height="15" rx="2.5" fill="#d29922"><title>sensord::monotonic_sensor_ts_sync — Partial / Simplified</title></rect>
+    <rect x="345.3" y="248.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="357.3" y="270.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">sensord</text>
+    <text x="642.7" y="270.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">3/6 (50%)</text>
+    <rect x="357.3" y="278.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="278.0" width="142.7" height="4" rx="2" fill="#2ea043"/>
+    <rect x="500.0" y="278.0" width="47.6" height="4" fill="#d29922"/>
+    <rect x="357.3" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] sensord :: IMU_SAMPLE_PERIOD_US = 10000 (100 Hz) — Bit-Exact</title></rect>
+    <rect x="375.3" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] sensord :: ImuSensorMsg {gyro_rad_s[3], accel_m_s2[3], sensor_ts_ns} — Bit-Exact</title></rect>
+    <rect x="393.3" y="292.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] sensord :: Uncalibrated gyro + magnetometer + temperature sensor packets — Remaining</title></rect>
+    <rect x="411.3" y="292.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] sensord :: ASensorManager gyroscope + accelerometer poll loop — Bit-Exact</title></rect>
+    <rect x="429.3" y="292.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] sensord :: ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED + MAGNETIC_FIELD reader — Remaining</title></rect>
+    <rect x="447.3" y="292.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[FUNC] sensord :: Sensor timestamp to CLOCK_BOOTTIME/MONOTONIC alignment — Partial</title></rect>
   </g>
-  <text x="20" y="356" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Supervision &amp; UI  <tspan fill="#8b949e" font-weight="400">(17/19 · 89%)</tspan></text>
+  <text x="20" y="366" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Supervision &amp; UI  <tspan fill="#8b949e" font-weight="400">(10/12 · 83%)</tspan></text>
   <g>
-    <title>managerd: 7/8 bit-exact (88%), 1 partial, 0 remaining</title>
-    <rect x="20.0" y="366.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="32.0" y="388.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">managerd</text>
-    <text x="317.3" y="388.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">7/8 (88%)</text>
-    <rect x="32.0" y="396.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="396.0" width="249.7" height="4" rx="2" fill="#2ea043"/>
-    <rect x="281.7" y="396.0" width="35.7" height="4" fill="#d29922"/>
-    <rect x="32.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ManagedThread::start_and_stop — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ManagedThread::heartbeat_hz — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ManagedThread::check_watchdog — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ManagedThread::crash_auto_restart — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ProcessManager::onroad_offroad_policy — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ProcessManager::managerState_publish — Bit-Exact Ported</title></rect>
-    <rect x="140.0" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>managerd::ProcessManager::clean_shutdown — Bit-Exact Ported</title></rect>
-    <rect x="158.0" y="410.0" width="15" height="15" rx="2.5" fill="#d29922"><title>managerd::params_persistent_store — Partial / Simplified</title></rect>
+    <title>managerd: 5/6 bit-exact (83%), 1 partial, 0 remaining</title>
+    <rect x="20.0" y="376.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="32.0" y="398.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">managerd</text>
+    <text x="317.3" y="398.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/6 (83%)</text>
+    <rect x="32.0" y="406.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="406.0" width="237.8" height="4" rx="2" fill="#2ea043"/>
+    <rect x="269.8" y="406.0" width="47.6" height="4" fill="#d29922"/>
+    <rect x="32.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] managerd :: MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s) — Bit-Exact</title></rect>
+    <rect x="50.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] managerd :: ThreadPolicy: always_run, only_onroad, only_offroad — Bit-Exact</title></rect>
+    <rect x="68.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] managerd :: ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz} — Bit-Exact</title></rect>
+    <rect x="86.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] managerd :: ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg} — Bit-Exact</title></rect>
+    <rect x="104.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] managerd :: ensure_running + manager_thread + manager_cleanup — Bit-Exact</title></rect>
+    <rect x="122.0" y="420.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[FUNC] managerd :: Persistent Params key-value store (atomic put/get/remove) — Partial</title></rect>
   </g>
   <g>
-    <title>ui: 10/11 bit-exact (91%), 0 partial, 1 remaining</title>
-    <rect x="345.3" y="366.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="357.3" y="388.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">ui</text>
-    <text x="642.7" y="388.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">10/11 (91%)</text>
-    <rect x="357.3" y="396.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="396.0" width="259.4" height="4" rx="2" fill="#2ea043"/>
-    <rect x="357.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::GlRenderer_egl_camera_lanes_path — Bit-Exact Ported</title></rect>
-    <rect x="375.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::GlRenderer_offscreen_pbuffer_ctx — Bit-Exact Ported</title></rect>
-    <rect x="393.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::UiCanvas_harfbuzz_gpos_kerning — Bit-Exact Ported</title></rect>
-    <rect x="411.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_spinner_boot — Bit-Exact Ported</title></rect>
-    <rect x="429.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_onroad_hud_and_lead_chevron — Bit-Exact Ported</title></rect>
-    <rect x="447.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_onroad_alerts — Bit-Exact Ported</title></rect>
-    <rect x="465.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_sidebar_3_cards — Bit-Exact Ported</title></rect>
-    <rect x="483.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_offroad_home — Bit-Exact Ported</title></rect>
-    <rect x="501.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_settings_device_toggles_software — Bit-Exact Ported</title></rect>
-    <rect x="519.3" y="410.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>ui::StockUi_settings_camera_and_intrinsics_page — Bit-Exact Ported</title></rect>
-    <rect x="537.3" y="410.0" width="15" height="15" rx="2.5" fill="#30363d"><title>ui::StockUi_uiPlan_path_rendering — Remaining to Port</title></rect>
+    <title>ui: 5/6 bit-exact (83%), 0 partial, 1 remaining</title>
+    <rect x="345.3" y="376.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="357.3" y="398.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">ui</text>
+    <text x="642.7" y="398.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/6 (83%)</text>
+    <rect x="357.3" y="406.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="406.0" width="237.8" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] ui :: REF_HEIGHT = 1080, SIDEBAR_WIDTH = 300, STOCK_COLORS — Bit-Exact</title></rect>
+    <rect x="375.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] ui :: UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib} — Bit-Exact</title></rect>
+    <rect x="393.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: GlRenderer EGL window + offscreen Pbuffer context — Bit-Exact</title></rect>
+    <rect x="411.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: HarfBuzz OpenType GPOS kerning atlas + text layout — Bit-Exact</title></rect>
+    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome, Settings — Bit-Exact</title></rect>
+    <rect x="447.3" y="420.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] ui :: Render uiPlan MPC trajectory path (instead of raw modelV2 path) — Remaining</title></rect>
   </g>
-  <text x="20" y="482" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Thermal &amp; Power  <tspan fill="#8b949e" font-weight="400">(5/11 · 45%)</tspan></text>
+  <text x="20" y="494" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Thermal &amp; Power  <tspan fill="#8b949e" font-weight="400">(5/10 · 50%)</tspan></text>
   <g>
-    <title>thermald: 5/11 bit-exact (45%), 0 partial, 6 remaining</title>
-    <rect x="20.0" y="492.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="32.0" y="514.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">thermald</text>
-    <text x="317.3" y="514.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/11 (45%)</text>
-    <rect x="32.0" y="522.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="522.0" width="129.7" height="4" rx="2" fill="#2ea043"/>
-    <rect x="32.0" y="536.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>thermald::FirstOrderFilter — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="536.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>thermald::THERMAL_BANDS_hysteresis — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="536.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>thermald::read_tz_android_sysfs — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="536.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>thermald::read_battery_meminfo_statvfs — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="536.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>thermald::deviceState_publish_2Hz — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::PowerMonitoring::calculate — Remaining to Port</title></rect>
-    <rect x="140.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::PowerMonitoring::_perform_integration — Remaining to Port</title></rect>
-    <rect x="158.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::PowerMonitoring::get_power_used — Remaining to Port</title></rect>
-    <rect x="176.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::PowerMonitoring::get_car_battery_capacity — Remaining to Port</title></rect>
-    <rect x="194.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::PowerMonitoring::should_shutdown — Remaining to Port</title></rect>
-    <rect x="212.0" y="536.0" width="15" height="15" rx="2.5" fill="#30363d"><title>thermald::set_offroad_alert_if_changed — Remaining to Port</title></rect>
+    <title>thermald: 5/10 bit-exact (50%), 1 partial, 4 remaining</title>
+    <rect x="20.0" y="504.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="32.0" y="526.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">thermald</text>
+    <text x="317.3" y="526.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/10 (50%)</text>
+    <rect x="32.0" y="534.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="534.0" width="142.7" height="4" rx="2" fill="#2ea043"/>
+    <rect x="174.7" y="534.0" width="28.5" height="4" fill="#d29922"/>
+    <rect x="32.0" y="548.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[MACRO] thermald :: TEMP_TAU = 5.0, CURRENT_TAU = 15.0, DISCONNECT_TIMEOUT = 5.0 — Partial</title></rect>
+    <rect x="50.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: THERMAL_BANDS: Green(None,80), Yellow(75,96), Red(88,107), Danger(94,None) — Bit-Exact</title></rect>
+    <rect x="68.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] thermald :: OFFROAD_DANGER_TEMP = 70.0 (EON) / 75.0 (TICI) — Bit-Exact</title></rect>
+    <rect x="86.0" y="548.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] thermald :: CAR_CHARGING_RATE_W=45, VBATT_PAUSE_CHARGING=11.8, VBATT_INSTANT_PAUSE=7.0, MAX_TIME_OFFROAD_S=108000 — Remaining</title></rect>
+    <rect x="104.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] thermald :: off_ts_filter, all_ts_filter, thermal_status — Bit-Exact</title></rect>
+    <rect x="122.0" y="548.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] thermald :: PowerMonitoring::{power_used_uWh, car_voltage_mV, car_battery_capacity_uWh, last_measurement_time} — Remaining</title></rect>
+    <rect x="140.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: read_tz / read_thermal / battery / meminfo / statvfs — Bit-Exact</title></rect>
+    <rect x="158.0" y="548.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] thermald :: update_temperatures (hysteresis state machine) — Bit-Exact</title></rect>
+    <rect x="176.0" y="548.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] thermald :: PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown} — Remaining</title></rect>
+    <rect x="194.0" y="548.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] thermald :: set_offroad_alert_if_changed (Offroad_TemperatureTooHigh, Offroad_StorageMissing) — Remaining</title></rect>
   </g>
-  <text x="20" y="608" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Radar &amp; Planning  <tspan fill="#8b949e" font-weight="400">(21/31 · 68%)</tspan></text>
+  <text x="20" y="622" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Radar &amp; Planning  <tspan fill="#8b949e" font-weight="400">(16/28 · 57%)</tspan></text>
   <g>
-    <title>radard: 13/13 bit-exact (100%), 0 partial, 0 remaining</title>
-    <rect x="20.0" y="618.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
-    <text x="32.0" y="640.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">radard</text>
-    <text x="317.3" y="640.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">13/13 (100%)</text>
-    <rect x="32.0" y="648.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="648.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
-    <rect x="32.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::KalmanParams — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::KF1D_predict_and_update — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::update — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::get_key_for_cluster — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::reset_a_lead — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::get_RadarState — Bit-Exact Ported</title></rect>
-    <rect x="140.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::potential_low_speed_lead — Bit-Exact Ported</title></rect>
-    <rect x="158.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::Track::is_potential_fcw — Bit-Exact Ported</title></rect>
-    <rect x="176.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::laplacian_pdf — Bit-Exact Ported</title></rect>
-    <rect x="194.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::match_vision_to_track — Bit-Exact Ported</title></rect>
-    <rect x="212.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::get_RadarState_from_vision — Bit-Exact Ported</title></rect>
-    <rect x="230.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::get_lead — Bit-Exact Ported</title></rect>
-    <rect x="248.0" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>radard::RadarD::update_and_publish — Bit-Exact Ported</title></rect>
+    <title>radard: 9/9 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="20.0" y="632.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="32.0" y="654.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">radard</text>
+    <text x="317.3" y="654.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">9/9 (100%)</text>
+    <rect x="32.0" y="662.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="662.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] radard :: _LEAD_ACCEL_TAU = 1.5, V_EGO_STATIONARY = 4.0 — Bit-Exact</title></rect>
+    <rect x="50.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] radard :: RADAR_TO_CENTER = 2.7, RADAR_TO_CAMERA = 1.52 — Bit-Exact</title></rect>
+    <rect x="68.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] radard :: KalmanParams dt_bp=[0.05,0.1], K_v=[[0.12287673,0.29666309],[0.2628197,0.44963487]] — Bit-Exact</title></rect>
+    <rect x="86.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] radard :: Track {identifier, cnt, aLeadTau, K_A, K_C, K_K, kf (KF1D)} — Bit-Exact</title></rect>
+    <rect x="104.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] radard :: RadarD {current_time, tracks, kalman_params, v_ego, v_ego_hist, radar_state, ready} — Bit-Exact</title></rect>
+    <rect x="122.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] radard :: KF1D::{update, x} — Bit-Exact</title></rect>
+    <rect x="140.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] radard :: Track::{update, get_key_for_cluster, reset_a_lead, get_RadarState, potential_low_speed_lead, is_potential_fcw} — Bit-Exact</title></rect>
+    <rect x="158.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] radard :: laplacian_pdf / match_vision_to_track / get_RadarState_from_vision / get_lead — Bit-Exact</title></rect>
+    <rect x="176.0" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] radard :: RadarD::{update, publish} — Bit-Exact</title></rect>
   </g>
   <g>
     <title>desire_helper: 4/4 bit-exact (100%), 0 partial, 0 remaining</title>
-    <rect x="345.3" y="618.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
-    <text x="357.3" y="640.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">desire_helper</text>
-    <text x="642.7" y="640.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">4/4 (100%)</text>
-    <rect x="357.3" y="648.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="648.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
-    <rect x="357.3" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>desire_helper::DesireHelper::update — Bit-Exact Ported</title></rect>
-    <rect x="375.3" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>desire_helper::lane_change_state_machine — Bit-Exact Ported</title></rect>
-    <rect x="393.3" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>desire_helper::blindspot_and_torque_gating — Bit-Exact Ported</title></rect>
-    <rect x="411.3" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>desire_helper::keep_pulse_timer — Bit-Exact Ported</title></rect>
+    <rect x="345.3" y="632.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="357.3" y="654.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">desire_helper</text>
+    <text x="642.7" y="654.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">4/4 (100%)</text>
+    <rect x="357.3" y="662.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="662.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] desire_helper :: LANE_CHANGE_SPEED_MIN = 20 * MPH_TO_MS, LANE_CHANGE_TIME_MAX = 10.0 — Bit-Exact</title></rect>
+    <rect x="375.3" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] desire_helper :: DESIRES lookup map (direction x lane_change_state -&gt; Desire) — Bit-Exact</title></rect>
+    <rect x="393.3" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] desire_helper :: lane_change_state, lane_change_direction, lane_change_timer, lane_change_ll_prob, keep_pulse_timer, prev_one_blinker, desire — Bit-Exact</title></rect>
+    <rect x="411.3" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] desire_helper :: DesireHelper::update (blindspot, torque, prob&lt;0.02, ll_prob ramp) — Bit-Exact</title></rect>
   </g>
   <g>
-    <title>plannerd (MPC): 4/14 bit-exact (29%), 2 partial, 8 remaining</title>
-    <rect x="670.7" y="618.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="682.7" y="640.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">plannerd (MPC)</text>
-    <text x="968.0" y="640.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">4/14 (29%)</text>
-    <rect x="682.7" y="648.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="682.7" y="648.0" width="81.5" height="4" rx="2" fill="#2ea043"/>
-    <rect x="764.2" y="648.0" width="40.8" height="4" fill="#d29922"/>
-    <rect x="682.7" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>plannerd (MPC)::get_max_accel — Bit-Exact Ported</title></rect>
-    <rect x="700.7" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>plannerd (MPC)::limit_accel_in_turns — Bit-Exact Ported</title></rect>
-    <rect x="718.7" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>plannerd (MPC)::get_speed_error — Bit-Exact Ported</title></rect>
-    <rect x="736.7" y="662.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>plannerd (MPC)::get_T_FOLLOW — Bit-Exact Ported</title></rect>
-    <rect x="754.7" y="662.0" width="15" height="15" rx="2.5" fill="#d29922"><title>plannerd (MPC)::LateralPlanner::update — Partial / Simplified</title></rect>
-    <rect x="772.7" y="662.0" width="15" height="15" rx="2.5" fill="#d29922"><title>plannerd (MPC)::LongitudinalPlanner::update — Partial / Simplified</title></rect>
-    <rect x="790.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LongitudinalPlanner::parse_model — Remaining to Port</title></rect>
-    <rect x="808.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LateralMpc_acados_c_solver_N32 — Remaining to Port</title></rect>
-    <rect x="826.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LateralMpc::set_weights_and_run — Remaining to Port</title></rect>
-    <rect x="844.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LongitudinalMpc_acados_c_solver_N12 — Remaining to Port</title></rect>
-    <rect x="862.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LongitudinalMpc::extrapolate_and_process_lead — Remaining to Port</title></rect>
-    <rect x="880.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LongitudinalMpc::set_weights_and_update — Remaining to Port</title></rect>
-    <rect x="898.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::LongitudinalMpc::get_jerk_factor_and_safe_dist — Remaining to Port</title></rect>
-    <rect x="916.7" y="662.0" width="15" height="15" rx="2.5" fill="#30363d"><title>plannerd (MPC)::cumtrapz_and_publish_ui_plan — Remaining to Port</title></rect>
+    <title>plannerd (MPC): 3/15 bit-exact (20%), 5 partial, 7 remaining</title>
+    <rect x="670.7" y="632.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="682.7" y="654.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">plannerd (MPC)</text>
+    <text x="968.0" y="654.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">3/15 (20%)</text>
+    <rect x="682.7" y="662.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="682.7" y="662.0" width="57.1" height="4" rx="2" fill="#2ea043"/>
+    <rect x="739.7" y="662.0" width="95.1" height="4" fill="#d29922"/>
+    <rect x="682.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] plannerd (MPC) :: PATH_COST=1.0, LATERAL_MOTION_COST=0.11, LATERAL_ACCEL_COST=0.0, LATERAL_JERK_COST=0.04, STEERING_RATE_COST=700.0 — Remaining</title></rect>
+    <rect x="700.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] plannerd (MPC) :: LAT_MPC: N=32, X_DIM=4, P_DIM=2, COST_DIM=5, SPEED_OFFSET=10.0, ubx=[90deg, 50deg/s] — Remaining</title></rect>
+    <rect x="718.7" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] plannerd (MPC) :: A_CRUISE_MIN=-1.2, A_CRUISE_MAX_BP=[0,10,25,40], A_CRUISE_MAX_VALS=[1.6,1.2,0.8,0.6] — Bit-Exact</title></rect>
+    <rect x="736.7" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] plannerd (MPC) :: _A_TOTAL_MAX_BP=[20,40], _A_TOTAL_MAX_V=[1.7,3.2], LON_MPC_STEP=0.2 — Bit-Exact</title></rect>
+    <rect x="754.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] plannerd (MPC) :: LONG_MPC: N=12, MAX_T=10.0, X_EGO_OBSTACLE_COST=3, J_EGO_COST=5, A_CHANGE_COST=200, DANGER_ZONE_COST=100, CRASH_DISTANCE=0.25, LEAD_DANGER_FACTOR=0.75, LIMIT_COST=1e6, COMFORT_BRAKE=2.5, STOP_DISTANCE=6.0 — Remaining</title></rect>
+    <rect x="772.7" y="676.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[MACRO] plannerd (MPC) :: T_FOLLOW: Aggressive=1.25, Standard=1.45, Relaxed=1.75; JERK_FACTOR: 0.5 / 1.0 / 1.0 — Partial</title></rect>
+    <rect x="790.7" y="676.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[STATE] plannerd (MPC) :: LateralPlanner::{factor1, factor2, x0[4], path_xyz[33][3], velocity_xyz[33][3], plan_yaw[33], plan_yaw_rate[33], v_plan[33], solution_invalid_cnt, lat_mpc} — Partial</title></rect>
+    <rect x="808.7" y="676.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[STATE] plannerd (MPC) :: LongitudinalPlanner::{mpc, v_desired_filter, a_desired, v_model_error, v/a/j_desired_trajectory[17], v/a_desired_trajectory_full[33], fcw, personality} — Partial</title></rect>
+    <rect x="826.7" y="676.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] plannerd (MPC) :: get_max_accel / limit_accel_in_turns / get_speed_error — Bit-Exact</title></rect>
+    <rect x="844.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] plannerd (MPC) :: LateralMpc (ACADOS SQP_RTI + HPIPM + BLASFEO N=32)::{reset, set_weights, run} — Remaining</title></rect>
+    <rect x="862.7" y="676.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[FUNC] plannerd (MPC) :: LateralPlanner::{reset_mpc, update, publish} — Partial</title></rect>
+    <rect x="880.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] plannerd (MPC) :: LongitudinalMpc helpers: get_jerk_factor, get_stopped_equivalence_factor, get_safe_obstacle_distance, desired_follow_distance — Remaining</title></rect>
+    <rect x="898.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] plannerd (MPC) :: LongitudinalMpc (ACADOS SQP_RTI + HPIPM + BLASFEO N=12)::{reset, set_cost_weights, set_weights, set_cur_state, extrapolate_lead, process_lead, set_accel_limits, update, run} — Remaining</title></rect>
+    <rect x="916.7" y="676.0" width="15" height="15" rx="2.5" fill="#d29922"><title>[FUNC] plannerd (MPC) :: LongitudinalPlanner::{parse_model, update, publish} — Partial</title></rect>
+    <rect x="934.7" y="676.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] plannerd (MPC) :: plannerd::{cumtrapz, publish_ui_plan} — Remaining</title></rect>
   </g>
-  <text x="20" y="734" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Controls &amp; Safety  <tspan fill="#8b949e" font-weight="400">(18/34 · 53%)</tspan></text>
+  <text x="20" y="750" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Controls &amp; Safety  <tspan fill="#8b949e" font-weight="400">(14/32 · 44%)</tspan></text>
   <g>
-    <title>controlsd: 5/19 bit-exact (26%), 0 partial, 14 remaining</title>
-    <rect x="20.0" y="744.0" width="309.3" height="94.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="32.0" y="766.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">controlsd</text>
-    <text x="317.3" y="766.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/19 (26%)</text>
-    <rect x="32.0" y="774.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="774.0" width="75.1" height="4" rx="2" fill="#2ea043"/>
-    <rect x="32.0" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>controlsd::Controls::update_events_core_health — Bit-Exact Ported</title></rect>
-    <rect x="50.0" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>controlsd::Controls::state_transition_5_states — Bit-Exact Ported</title></rect>
-    <rect x="68.0" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>controlsd::Controls::soft_disable_3s_timer — Bit-Exact Ported</title></rect>
-    <rect x="86.0" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>controlsd::Controls::controls_mismatch_guard — Bit-Exact Ported</title></rect>
-    <rect x="104.0" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>controlsd::Controls::publish_controlsState — Bit-Exact Ported</title></rect>
-    <rect x="122.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::AlertManager::add_many_and_process_alerts — Remaining to Port</title></rect>
-    <rect x="140.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::PIDController::update — Remaining to Port</title></rect>
-    <rect x="158.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::VehicleModel::calc_curvature_and_roll_comp — Remaining to Port</title></rect>
-    <rect x="176.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::VehicleModel::steady_state_dyn_and_kin — Remaining to Port</title></rect>
-    <rect x="194.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LongControl::long_control_state_trans — Remaining to Port</title></rect>
-    <rect x="212.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LongControl::update — Remaining to Port</title></rect>
-    <rect x="230.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LatControlPID::update — Remaining to Port</title></rect>
-    <rect x="248.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LatControlTorque::update — Remaining to Port</title></rect>
-    <rect x="266.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LatControlINDI::update — Remaining to Port</title></rect>
-    <rect x="284.0" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LatControlLQR::update — Remaining to Port</title></rect>
-    <rect x="32.0" y="806.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::LatControlAngle::update — Remaining to Port</title></rect>
-    <rect x="50.0" y="806.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::VCruiseHelper::update_v_cruise — Remaining to Port</title></rect>
-    <rect x="68.0" y="806.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::drive_helpers::get_lag_adjusted_curvature — Remaining to Port</title></rect>
-    <rect x="86.0" y="806.0" width="15" height="15" rx="2.5" fill="#30363d"><title>controlsd::drive_helpers::clip_curvature_and_rate_limit — Remaining to Port</title></rect>
+    <title>controlsd: 5/20 bit-exact (25%), 0 partial, 15 remaining</title>
+    <rect x="20.0" y="760.0" width="309.3" height="96.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="32.0" y="782.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">controlsd</text>
+    <text x="317.3" y="782.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">5/20 (25%)</text>
+    <rect x="32.0" y="790.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="790.0" width="71.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: SOFT_DISABLE_TIME = 3 (300 ticks @ 100 Hz), STARTUP_GRACE = 5 s (500 ticks) — Bit-Exact</title></rect>
+    <rect x="50.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: OUT_OF_SPACE &lt; 7%, LOW_MEMORY &gt; 90%, MIN_CORE_FREQ = 14 Hz — Bit-Exact</title></rect>
+    <rect x="68.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] controlsd :: ET flags (10): ENABLE, PRE_ENABLE, OVERRIDE_LAT/LONG, NO_ENTRY, WARNING, USER/SOFT/IMMEDIATE_DISABLE, PERMANENT — Bit-Exact</title></rect>
+    <rect x="86.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] controlsd :: LDW_MIN_SPEED = 31*MPH_TO_MS, LANE_DEPARTURE_THRESHOLD = 0.1, MIN_LATERAL_CONTROL_SPEED = 0.3 — Remaining</title></rect>
+    <rect x="104.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] controlsd :: V_CRUISE_MIN=8, V_CRUISE_MAX=145, V_CRUISE_UNSET=255, V_CRUISE_INITIAL=40, V_CRUISE_INITIAL_EXP=55, IMPERIAL_INCREMENT=1.6, MAX_LATERAL_JERK=5.0, CRUISE_LONG_PRESS=50 — Remaining</title></rect>
+    <rect x="122.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] controlsd :: ACCELERATION_DUE_TO_GRAVITY = 9.8, LOW_SPEED_X=[0,10,20,30], LOW_SPEED_Y=[15,13,10,5], STEER_ANGLE_SATURATION_THRESHOLD=2.5 — Remaining</title></rect>
+    <rect x="140.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] controlsd :: Controls::{state (5 states), soft_disable_timer, mismatch_counter, active, enabled, engageable, controls_allowed} — Bit-Exact</title></rect>
+    <rect x="158.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: AlertManager::{alerts[alert_type] -&gt; AlertEntry(start_frame, end_frame, priority, duration)} — Remaining</title></rect>
+    <rect x="176.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: VehicleModel::{m, j, l, aF, aR, chi, cF, cR, sR} — Remaining</title></rect>
+    <rect x="194.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: PIDController::{p, i, d, f, control, i_unwind_rate, i_rate, pos_limit, neg_limit} — Remaining</title></rect>
+    <rect x="212.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: LongControl::{long_control_state (off/pid/stopping/starting), pid, v_pid, last_output_accel} — Remaining</title></rect>
+    <rect x="230.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: LatControl::{sat_count, sat_limit, steer_max} + PID/Torque/INDI/LQR/Angle internal states — Remaining</title></rect>
+    <rect x="248.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] controlsd :: VCruiseHelper::{v_cruise_kph, v_cruise_cluster_kph, button_timers, button_change_states} — Remaining</title></rect>
+    <rect x="266.0" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] controlsd :: Controls::{update_events (core health), state_transition (5 states), controls_mismatch_guard} — Bit-Exact</title></rect>
+    <rect x="284.0" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: AlertManager::{add_many, process_alerts} + Events::{add, clear, contains, create_alerts} — Remaining</title></rect>
+    <rect x="32.0" y="822.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: VehicleModel::{update_params, steady_state_sol, calc_curvature, curvature_factor, get_steer_from_curvature, roll_compensation, yaw_rate, kin_ss_sol, dyn_ss_sol, calc_slip_factor} — Remaining</title></rect>
+    <rect x="50.0" y="822.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: PIDController::{k_p, k_i, k_d, error_integral, reset, update} — Remaining</title></rect>
+    <rect x="68.0" y="822.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: LongControl::{long_control_state_trans, reset, update} — Remaining</title></rect>
+    <rect x="86.0" y="822.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: LatControl::{_check_saturation} + LatControlPID + LatControlTorque + LatControlINDI + LatControlLQR + LatControlAngle — Remaining</title></rect>
+    <rect x="104.0" y="822.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] controlsd :: drive_helpers::{VCruiseHelper, apply_deadzone, apply_center_deadzone, rate_limit, get_lag_adjusted_curvature, clip_curvature, get_friction} — Remaining</title></rect>
   </g>
   <g>
-    <title>safety_model: 13/15 bit-exact (87%), 0 partial, 2 remaining</title>
-    <rect x="345.3" y="744.0" width="309.3" height="94.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
-    <text x="357.3" y="766.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">safety_model</text>
-    <text x="642.7" y="766.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">13/15 (87%)</text>
-    <rect x="357.3" y="774.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="774.0" width="247.3" height="4" rx="2" fill="#2ea043"/>
-    <rect x="357.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::BlankNoOutputHooks_fail_closed — Bit-Exact Ported</title></rect>
-    <rect x="375.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::max_limit_check — Bit-Exact Ported</title></rect>
-    <rect x="393.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::rt_rate_limit_check — Bit-Exact Ported</title></rect>
-    <rect x="411.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::dist_to_meas_check — Bit-Exact Ported</title></rect>
-    <rect x="429.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::driver_limit_check — Bit-Exact Ported</title></rect>
-    <rect x="447.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::steer_torque_cmd_checks — Bit-Exact Ported</title></rect>
-    <rect x="465.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::get_longitudinal_allowed — Bit-Exact Ported</title></rect>
-    <rect x="483.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::longitudinal_accel_checks — Bit-Exact Ported</title></rect>
-    <rect x="501.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::longitudinal_gas_checks — Bit-Exact Ported</title></rect>
-    <rect x="519.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::longitudinal_brake_checks — Bit-Exact Ported</title></rect>
-    <rect x="537.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::generic_rx_checks_pedals_cruise — Bit-Exact Ported</title></rect>
-    <rect x="555.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::heartbeat_1hz_watchdog_2s — Bit-Exact Ported</title></rect>
-    <rect x="573.3" y="788.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>safety_model::relay_malfunction_and_force_disallow — Bit-Exact Ported</title></rect>
-    <rect x="591.3" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>safety_model::steer_angle_cmd_checks — Remaining to Port</title></rect>
-    <rect x="609.3" y="788.0" width="15" height="15" rx="2.5" fill="#30363d"><title>safety_model::update_sample_6slot_minmax — Remaining to Port</title></rect>
+    <title>safety_model: 9/12 bit-exact (75%), 0 partial, 3 remaining</title>
+    <rect x="345.3" y="760.0" width="309.3" height="96.0" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="357.3" y="782.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">safety_model</text>
+    <text x="642.7" y="782.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#d29922">9/12 (75%)</text>
+    <rect x="357.3" y="790.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="790.0" width="214.0" height="4" rx="2" fill="#2ea043"/>
+    <rect x="357.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: SAFETY_SILENT = 0, SAFETY_NOOUTPUT = 19 (vehicle modes blank) — Bit-Exact</title></rect>
+    <rect x="375.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] safety_model :: HEARTBEAT_MAX_LOST_SEC = 2, MAX_SAMPLE_VALS = 6, VEHICLE_SPEED_FACTOR = 100.0 — Bit-Exact</title></rect>
+    <rect x="393.3" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] safety_model :: MAX_WRONG_COUNTERS = 5, MAX_MISSED_MSGS = 10, RELAY_TRNS_TIMEOUT = 1 — Remaining</title></rect>
+    <rect x="411.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] safety_model :: controls_allowed, relay_malfunction, gas_pressed(_prev), brake_pressed(_prev), cruise_engaged_prev, heartbeat_lost_ticks — Bit-Exact</title></rect>
+    <rect x="429.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] safety_model :: desired_torque_last, rt_torque_last, ts_torque_check_last, valid/invalid_steer_req_count, torque_driver, torque_meas — Bit-Exact</title></rect>
+    <rect x="447.3" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] safety_model :: desired_angle_last, angle_meas (SampleT), vehicle_speed (SampleT) — Remaining</title></rect>
+    <rect x="465.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: BlankNoOutputHooks (rx/tx/fwd fail-closed) — Bit-Exact</title></rect>
+    <rect x="483.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: max_limit_check / rt_rate_limit_check / dist_to_meas_check / driver_limit_check — Bit-Exact</title></rect>
+    <rect x="501.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: steer_torque_cmd_checks — Bit-Exact</title></rect>
+    <rect x="519.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: get_longitudinal_allowed / longitudinal_{accel,gas,brake}_checks — Bit-Exact</title></rect>
+    <rect x="537.3" y="804.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] safety_model :: generic_rx_checks (cruise rising edge, brake disengage) + 1 Hz heartbeat watchdog — Bit-Exact</title></rect>
+    <rect x="555.3" y="804.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] safety_model :: steer_angle_cmd_checks / update_sample / reset_sample / safety_tick — Remaining</title></rect>
   </g>
-  <text x="20" y="878" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Localization &amp; Online Learning  <tspan fill="#8b949e" font-weight="400">(0/22 · 0%)</tspan></text>
+  <text x="20" y="896" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Localization &amp; Online Learning  <tspan fill="#8b949e" font-weight="400">(0/22 · 0%)</tspan></text>
   <g>
     <title>locationd: 0/10 bit-exact (0%), 0 partial, 10 remaining</title>
-    <rect x="20.0" y="888.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
-    <text x="32.0" y="910.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">locationd</text>
-    <text x="317.3" y="910.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/10 (0%)</text>
-    <rect x="32.0" y="918.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="32.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::LiveKalman_rednose_eigen_ekf — Remaining to Port</title></rect>
-    <rect x="50.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::reset_kalman — Remaining to Port</title></rect>
-    <rect x="68.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::handle_sensors_imu — Remaining to Port</title></rect>
-    <rect x="86.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::handle_cam_odo — Remaining to Port</title></rect>
-    <rect x="104.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::handle_car_state — Remaining to Port</title></rect>
-    <rect x="122.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::handle_live_calib — Remaining to Port</title></rect>
-    <rect x="140.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::handle_gps_and_gnss — Remaining to Port</title></rect>
-    <rect x="158.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::finite_and_time_check — Remaining to Port</title></rect>
-    <rect x="176.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::are_inputs_ok_and_posenetOK — Remaining to Port</title></rect>
-    <rect x="194.0" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>locationd::Localizer::build_live_location — Remaining to Port</title></rect>
+    <rect x="20.0" y="906.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
+    <text x="32.0" y="928.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">locationd</text>
+    <text x="317.3" y="928.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/10 (0%)</text>
+    <rect x="32.0" y="936.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] locationd :: VISION_DECIMATION=2, SENSOR_DECIMATION=10, POSENET_STD_HIST_HALF=20 — Remaining</title></rect>
+    <rect x="50.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] locationd :: ACCEL_SANITY=100, ROT_SANITY=10, TRANS_SANITY=200, CALIB_RPY_SANITY=0.5, MIN_STD_SANITY=1e-5 — Remaining</title></rect>
+    <rect x="68.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] locationd :: VALID_TIME_SINCE_RESET=1.0, VALID_POS_STD=50.0, MAX_RESET_TRACKER=5.0, DECAY=0.99995, MAX_FILTER_REWIND_TIME=0.8 — Remaining</title></rect>
+    <rect x="86.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] locationd :: EARTH_GM=3.986005e14, LiveKalman Q_diag / initial_P_diag / obs_noise_diag — Remaining</title></rect>
+    <rect x="104.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] locationd :: LiveKalman 22-state EKF: ECEF_POS(3), ECEF_ORIENT(4), ECEF_VEL(3), ANG_VEL(3), GYRO_BIAS(3), ACCEL(3), ACC_BIAS(3) — Remaining</title></rect>
+    <rect x="122.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] locationd :: Localizer::{calib, device_from_calib, calib_from_device, posenet_stds[40], reset_tracker, device_fell, gps_mode, standstill} — Remaining</title></rect>
+    <rect x="140.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] locationd :: LiveKalman (Rednose C++/Eigen predict + observe + rewind) — Remaining</title></rect>
+    <rect x="158.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] locationd :: Localizer::{reset_kalman, finite_check, time_check, update_reset_tracker, are_inputs_ok} — Remaining</title></rect>
+    <rect x="176.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] locationd :: Localizer::{handle_sensors, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps, input_fake_gps_observations} — Remaining</title></rect>
+    <rect x="194.0" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] locationd :: Localizer::{build_live_location (orientationNED, angularVelocityCalibrated, posenetOK, sensorsOK, inputsOK)} — Remaining</title></rect>
   </g>
   <g>
-    <title>paramsd: 0/5 bit-exact (0%), 0 partial, 5 remaining</title>
-    <rect x="345.3" y="888.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
-    <text x="357.3" y="910.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">paramsd</text>
-    <text x="642.7" y="910.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/5 (0%)</text>
-    <rect x="357.3" y="918.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="357.3" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>paramsd::CarKalman_rednose_eigen_ekf — Remaining to Port</title></rect>
-    <rect x="375.3" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>paramsd::ParamsLearner::handle_liveLocationKalman — Remaining to Port</title></rect>
-    <rect x="393.3" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>paramsd::ParamsLearner::handle_carState — Remaining to Port</title></rect>
-    <rect x="411.3" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>paramsd::check_valid_with_hysteresis — Remaining to Port</title></rect>
-    <rect x="429.3" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>paramsd::liveParameters_publish_and_cache — Remaining to Port</title></rect>
+    <title>paramsd: 0/6 bit-exact (0%), 0 partial, 6 remaining</title>
+    <rect x="345.3" y="906.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
+    <text x="357.3" y="928.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">paramsd</text>
+    <text x="642.7" y="928.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/6 (0%)</text>
+    <rect x="357.3" y="936.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="357.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] paramsd :: MAX_ANGLE_OFFSET_DELTA=20*DT_MDL, ROLL_MAX_DELTA=rad(20)*DT_MDL, ROLL_MIN/MAX=±10deg, ROLL_LOWERED_MAX=8deg, ROLL_STD_MAX=1.5deg — Remaining</title></rect>
+    <rect x="375.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] paramsd :: LATERAL_ACC_SENSOR_THRESHOLD=4.0, OFFSET_MAX=10.0, OFFSET_LOWERED_MAX=8.0 — Remaining</title></rect>
+    <rect x="393.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] paramsd :: CarKalman 8-state EKF: STIFFNESS, STEER_RATIO, ANGLE_OFFSET, ANGLE_OFFSET_FAST, VELOCITY, YAW_RATE, STEER_ANGLE, ROAD_ROLL — Remaining</title></rect>
+    <rect x="411.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] paramsd :: ParamsLearner::{kf, active, speed, yaw_rate, yaw_rate_std, roll, steering_angle, roll_valid} — Remaining</title></rect>
+    <rect x="429.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] paramsd :: CarKalman (Rednose C++/Eigen predict_and_observe + globals) — Remaining</title></rect>
+    <rect x="447.3" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] paramsd :: ParamsLearner::handle_log (liveLocationKalman + carState) &amp; check_valid_with_hysteresis — Remaining</title></rect>
   </g>
   <g>
-    <title>torqued: 0/7 bit-exact (0%), 0 partial, 7 remaining</title>
-    <rect x="670.7" y="888.0" width="309.3" height="76.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
-    <text x="682.7" y="910.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">torqued</text>
-    <text x="968.0" y="910.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/7 (0%)</text>
-    <rect x="682.7" y="918.0" width="285.3" height="4" rx="2" fill="#21262d"/>
-    <rect x="682.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::slope2rot — Remaining to Port</title></rect>
-    <rect x="700.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueBuckets::add_point — Remaining to Port</title></rect>
-    <rect x="718.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueEstimator::reset_and_restore — Remaining to Port</title></rect>
-    <rect x="736.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueEstimator::estimate_params_svd — Remaining to Port</title></rect>
-    <rect x="754.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueEstimator::update_params — Remaining to Port</title></rect>
-    <rect x="772.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueEstimator::handle_log — Remaining to Port</title></rect>
-    <rect x="790.7" y="932.0" width="15" height="15" rx="2.5" fill="#30363d"><title>torqued::TorqueEstimator::get_msg — Remaining to Port</title></rect>
+    <title>torqued: 0/6 bit-exact (0%), 0 partial, 6 remaining</title>
+    <rect x="670.7" y="906.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#21262d" stroke-width="1.2"/>
+    <text x="682.7" y="928.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">torqued</text>
+    <text x="968.0" y="928.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#8b949e">0/6 (0%)</text>
+    <rect x="682.7" y="936.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="682.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] torqued :: HISTORY=5s, POINTS_PER_BUCKET=1500, MIN_POINTS_TOTAL=4000, FIT_POINTS_TOTAL=2000, MIN_VEL=15 m/s — Remaining</title></rect>
+    <rect x="700.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] torqued :: FRICTION_FACTOR=1.5, FACTOR_SANITY=0.3, FRICTION_SANITY=0.5, STEER_MIN_THRESHOLD=0.02, MIN/MAX_FILTER_DECAY=50/250, LAT_ACC_THRESHOLD=1.0 — Remaining</title></rect>
+    <rect x="718.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[MACRO] torqued :: STEER_BUCKET_BOUNDS (8 bins [-0.5..0.5]), MIN_BUCKET_POINTS=[100,300,500,500,500,500,300,100], MIN_ENGAGE_BUFFER=2s, VERSION=1 — Remaining</title></rect>
+    <rect x="736.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[STATE] torqued :: TorqueBuckets {8 deques of [x, 1.0, y]}, NPQueue history, TorqueEstimator::{filtered_params, decay, lag, resets, use_params} — Remaining</title></rect>
+    <rect x="754.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] torqued :: slope2rot / TorqueBuckets::{add_point, is_valid, get_points, load_points} — Remaining</title></rect>
+    <rect x="772.7" y="950.0" width="15" height="15" rx="2.5" fill="#30363d"><title>[FUNC] torqued :: TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg} — Remaining</title></rect>
   </g>
-  <text x="20" y="998" font-family="sans-serif" font-size="11" fill="#6e7681">Vehicle-specific CAN hooks (selfdrive/car/*, pandad, boardd) intentionally left blank (SafetyMode::NoOutput) until core stack reaches 100%.</text>
+  <text x="20" y="1022" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, pandad, boardd) left blank (NO_OUTPUT).</text>
 </svg>

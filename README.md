@@ -6,32 +6,35 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 
 ## Status — Native Android (NDK C++23) Port (`native-android`)
 
-[![services active](android_native/docs/badge-services.svg)](android_native/PORT_PROGRESS.md#service-by-service-audit) [![functions ported](android_native/docs/badge-functions.svg)](android_native/PORT_PROGRESS.md#function-level-port-checklist) [![parity tests](android_native/docs/badge-parity.svg)](android_native/PORT_PROGRESS.md#verified-benchmarks--parity-tests) [![POCO X6 5G](android_native/docs/badge-perf.svg)](android_native/PORT_PROGRESS.md#verified-benchmarks--parity-tests)
+[![services](android_native/docs/badge-services.svg)](android_native/BIT_PERFECT_SPEC.md#summary-by-service) [![macros & consts](android_native/docs/badge-constants.svg)](android_native/BIT_PERFECT_SPEC.md) [![state vars](android_native/docs/badge-state.svg)](android_native/BIT_PERFECT_SPEC.md) [![functions](android_native/docs/badge-functions.svg)](android_native/BIT_PERFECT_SPEC.md) [![parity tests](android_native/docs/badge-parity.svg)](android_native/PORT_PROGRESS.md#verified-benchmarks--parity-tests) [![POCO X6 5G](android_native/docs/badge-perf.svg)](android_native/PORT_PROGRESS.md#verified-benchmarks--parity-tests)
 
-[![LegacyPilot Native Android Progress Map](android_native/docs/progress.svg)](android_native/PORT_PROGRESS.md)
+[![LegacyPilot Bit-Perfect Port Map](android_native/docs/progress.svg)](android_native/BIT_PERFECT_SPEC.md)
 
-<sub>* **Core driving functions**: **90/153 (58.8%)** bit-exact ported, **4** partial/simplified, **59** remaining across **15** stock Ubuntu openpilot driving services (**12/15** active on device, **4** at 100%). Vehicle-specific CAN hooks (`selfdrive/car/*`, `pandad`, `boardd`) are intentionally left blank (`SafetyMode::NoOutput`) until the core stack reaches 100%. Full per-function checklist: [`android_native/PORT_PROGRESS.md`](android_native/PORT_PROGRESS.md).</sub>
+<sub>* Tracks **152** exact stock Ubuntu openpilot items (**85/152 · 55.9%** bit-exact: **36/55** macros & constants, **16/35** state variables, **33/62** functions & solvers) across **16** crucial driving services (**13/16** active on device, **4** at 100%). Vehicle-specific CAN hooks (`selfdrive/car/*`, `pandad`, `boardd`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
 
 ### Exact Audit vs. Stock Ubuntu OpenPilot
 
-| Service | Stock Ubuntu Source | Native C++23 Port | Functions | Status | Remaining Functions to Port |
-|---|---|---|---:|---|---|
-| **`camerad`** | `selfdrive/camerad` | `android_native/cpp/android/camera_ndk.cpp` | `7/7` | 🟢 **100%** | None (100% bit-exact) |
-| **`calibrationd`** | `selfdrive/locationd/calibrationd.py` | `android_native/cpp/core/live_calibration.hpp` | `11/11` | 🟢 **100%** | None (100% bit-exact · `4.2e-17 rad`) |
-| **`radard`** | `selfdrive/controls/radard.py` | `android_native/cpp/core/radar_service.hpp` | `13/13` | 🟢 **100%** | None (100% bit-exact · `1.4e-13`) |
-| **`desire_helper`** | `selfdrive/controls/lib/desire_helper.py` | `android_native/cpp/core/planner_service.hpp` | `4/4` | 🟢 **100%** | None (100% bit-exact · `3.3e-16`) |
-| **`ui`** | `selfdrive/ui/qt/*` | `android_native/cpp/android/stock_ui.cpp` | `10/11` | 🟡 **91%** | `StockUi_uiPlan_path_rendering` |
-| **`managerd`** | `selfdrive/manager/manager.py, process.py` | `android_native/cpp/core/process_manager.hpp` | `7/8` | 🟡 **88%** | `params_persistent_store` |
-| **`safety_model`** | `panda/board/safety.h` | `android_native/cpp/core/safety_model.hpp` | `13/15` | 🟡 **87%** | `steer_angle_cmd_checks`, `update_sample_6slot_minmax` |
-| **`modeld`** | `selfdrive/hybrid_modeld/models/driving.cc` | `android_native/cpp/core/thneed_runner.cpp`, `model_output.hpp` | `8/12` | 🟡 **67%** | `parse_velocity_and_accel_33`, `parse_orientation_and_rate_33`, `parse_meta_desireState_8`, `parse_leadsV3_stds_and_lead1` |
-| **`sensord`** | `system/sensord` | `android_native/cpp/android/sensor_ndk.cpp` | `3/6` | 🟡 **50%** | `uncalibrated_gyro_bias_stream`, `magnetometer_stream`, `monotonic_sensor_ts_sync` |
-| **`thermald`** | `selfdrive/thermald/thermald.py, power_monitoring.py` | `android_native/cpp/core/thermal_service.hpp` | `5/11` | 🟡 **45%** | `PowerMonitoring::{calculate, _perform_integration, get_power_used, get_car_battery_capacity, should_shutdown}`, `set_offroad_alert_if_changed` |
-| **`plannerd (MPC)`** | `selfdrive/controls/plannerd.py, lat_mpc.py, long_mpc.py` | `android_native/cpp/core/planner_service.hpp` | `4/14` | 🟡 **29%** | `LateralPlanner::update`, `LongitudinalPlanner::{update, parse_model}`, `LateralMpc` (ACADOS N=32), `LongitudinalMpc` (ACADOS N=12), `cumtrapz_and_publish_ui_plan` |
-| **`controlsd`** | `selfdrive/controls/controlsd.py, lib/*` | `android_native/cpp/core/controls_service.hpp` | `5/19` | 🟡 **26%** | `AlertManager`, `PIDController`, `VehicleModel`, `LongControl`, `LatControl{PID,Torque,INDI,LQR,Angle}`, `VCruiseHelper`, `get_lag_adjusted_curvature`, `clip_curvature` |
-| **`locationd`** | `selfdrive/locationd/locationd.cc, live_kf.py` | *Not yet ported* | `0/10` | ⚪ **0%** | `LiveKalman` (Rednose Eigen EKF), `Localizer::{reset_kalman, handle_sensors_imu, handle_cam_odo, handle_car_state, handle_live_calib, handle_gps_and_gnss, finite_and_time_check, are_inputs_ok, build_live_location}` |
-| **`paramsd`** | `selfdrive/locationd/paramsd.py, car_kf.py` | *Not yet ported* | `0/5` | ⚪ **0%** | `CarKalman` (Rednose Eigen EKF), `ParamsLearner::{handle_liveLocationKalman, handle_carState}`, `check_valid_with_hysteresis`, `liveParameters_publish_and_cache` |
-| **`torqued`** | `selfdrive/locationd/torqued.py, helpers.py` | *Not yet ported* | `0/7` | ⚪ **0%** | `slope2rot`, `TorqueBuckets::add_point`, `TorqueEstimator::{reset_and_restore, estimate_params_svd, update_params, handle_log, get_msg}` |
-| **`Vehicle / CAN`** | `selfdrive/car/*`, `pandad`, `boardd` | `BlankNoOutputHooks` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
+| Service | Macros/Consts | State Vars | Functions | Total | Status | Spec & Remaining Items |
+|---|---:|---:|---:|---:|---|---|
+| [**`common`**](android_native/BIT_PERFECT_SPEC.md#common) | `6/6` | `1/2` | `3/4` | `10/12` | 🟡 **83%** | `Ratekeeper` (`keep_time`, `monitor_time`) |
+| [**`camerad`**](android_native/BIT_PERFECT_SPEC.md#camerad) | `2/2` | `2/2` | `3/3` | `7/7` | 🟢 **100%** | None (100% bit-exact · `drop=0`) |
+| [**`calibrationd`**](android_native/BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | None (100% bit-exact · `4.2e-17 rad`) |
+| [**`radard`**](android_native/BIT_PERFECT_SPEC.md#radard) | `3/3` | `2/2` | `4/4` | `9/9` | 🟢 **100%** | None (100% bit-exact · `1.4e-13`) |
+| [**`desire_helper`**](android_native/BIT_PERFECT_SPEC.md#desire_helper) | `2/2` | `1/1` | `1/1` | `4/4` | 🟢 **100%** | None (100% bit-exact · `3.3e-16`) |
+| [**`ui`**](android_native/BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `3/4` | `5/6` | 🟡 **83%** | `uiPlan` MPC trajectory rendering |
+| [**`managerd`**](android_native/BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `2/3` | `5/6` | 🟡 **83%** | Persistent thread-safe `Params` store |
+| [**`modeld`**](android_native/BIT_PERFECT_SPEC.md#modeld) | `5/5` | `2/4` | `3/4` | `10/13` | 🟡 **77%** | Unpack `velocity`, `accel`, `orientation`, `orientationRate`, `meta.desireState`, `leadsV3` stds & `lead1` |
+| [**`safety_model`**](android_native/BIT_PERFECT_SPEC.md#safety_model) | `2/3` | `2/3` | `5/6` | `9/12` | 🟡 **75%** | `MAX_WRONG_COUNTERS`, `steer_angle_cmd_checks`, `update_sample`, `safety_tick` |
+| [**`sensord`**](android_native/BIT_PERFECT_SPEC.md#sensord) | `1/1` | `1/2` | `1/3` | `3/6` | 🟡 **50%** | Uncalibrated gyro bias, magnetometer, timestamp alignment |
+| [**`thermald`**](android_native/BIT_PERFECT_SPEC.md#thermald) | `2/4` | `1/2` | `2/4` | `5/10` | 🟡 **50%** | `PowerMonitoring` (`power_monitoring.py`), `set_offroad_alert_if_changed` |
+| [**`controlsd`**](android_native/BIT_PERFECT_SPEC.md#controlsd) | `3/6` | `1/7` | `1/7` | `5/20` | 🟡 **25%** | `AlertManager`, `VehicleModel`, `PIDController`, `LongControl`, `LatControl{PID,Torque,INDI,LQR,Angle}`, `VCruiseHelper`, `drive_helpers` |
+| [**`plannerd (MPC)`**](android_native/BIT_PERFECT_SPEC.md#plannerd-mpc) | `2/6` | `0/2` | `1/7` | `3/15` | 🟡 **20%** | Real ACADOS SQP_RTI + HPIPM + BLASFEO C solvers (`LateralMpc` N=32, `LongitudinalMpc` N=12), `publish_ui_plan` |
+| [**`locationd`**](android_native/BIT_PERFECT_SPEC.md#locationd) | `0/4` | `0/2` | `0/4` | `0/10` | ⚪ **0%** | Rednose C++/Eigen 22-state `LiveKalman` EKF & `Localizer` (`locationd.cc`) |
+| [**`paramsd`**](android_native/BIT_PERFECT_SPEC.md#paramsd) | `0/2` | `0/2` | `0/2` | `0/6` | ⚪ **0%** | Rednose C++/Eigen 8-state `CarKalman` EKF & `ParamsLearner` (`paramsd.py`) |
+| [**`torqued`**](android_native/BIT_PERFECT_SPEC.md#torqued) | `0/3` | `0/1` | `0/2` | `0/6` | ⚪ **0%** | `TorqueBuckets` + SVD/TLS `TorqueEstimator` (`torqued.py`) |
+| **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
+
+👉 **Complete symbol-by-symbol specification (all 152 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
 
 
 ## About

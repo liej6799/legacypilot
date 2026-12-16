@@ -4,11 +4,11 @@ Pure native Android NDK **C++23** implementation of stock openpilot (`legacy_mod
 
 ## Status
 
-[![services active](docs/badge-services.svg)](PORT_PROGRESS.md#service-by-service-audit) [![functions ported](docs/badge-functions.svg)](PORT_PROGRESS.md#function-level-port-checklist) [![parity tests](docs/badge-parity.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests) [![POCO X6 5G](docs/badge-perf.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests)
+[![services](docs/badge-services.svg)](BIT_PERFECT_SPEC.md#summary-by-service) [![macros & consts](docs/badge-constants.svg)](BIT_PERFECT_SPEC.md) [![state vars](docs/badge-state.svg)](BIT_PERFECT_SPEC.md) [![functions](docs/badge-functions.svg)](BIT_PERFECT_SPEC.md) [![parity tests](docs/badge-parity.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests) [![POCO X6 5G](docs/badge-perf.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests)
 
-[![LegacyPilot Native Android Progress Map](docs/progress.svg)](PORT_PROGRESS.md)
+[![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)](BIT_PERFECT_SPEC.md)
 
-<sub>* **Core driving functions**: **90/153 (58.8%)** bit-exact ported, **4** partial/simplified, **59** remaining across **15** stock Ubuntu openpilot driving services (**12/15** active on device, **4** at 100%). Full function-by-function checklist: [`PORT_PROGRESS.md`](PORT_PROGRESS.md). Regenerate SVG & tables via `python3 android_native/tools/generate_progress_map.py`.</sub>
+<sub>* Tracks **152** exact stock Ubuntu openpilot items (**85/152 · 55.9%** bit-exact: **36/55** macros & constants, **16/35** state variables, **33/62** functions & solvers) across **16** crucial services (**13/16** active, **4** at 100%). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
 
 ## Design Principles
 
