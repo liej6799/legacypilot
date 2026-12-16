@@ -419,7 +419,9 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
         std::snprintf(msg, sizeof(msg), "Solved & Applied! RMSE=%.2f px", solved.reproj_rmse_px);
         intr_ui.status_msg = msg;
         sync_dev_info();
-        LP_PIPE_LOGI("Intrinsics calibrated: fx=%.2f fy=%.2f cx=%.2f cy=%.2f k1=%.4f k2=%.4f rmse=%.3fpx",
+        // Persist CustomCalibrated preset and return cleanly to Settings -> Camera so user sees applied K!
+        ui.on_intrinsics_solved(dev_info);
+        LP_PIPE_LOGI("Intrinsics calibrated & applied: fx=%.2f fy=%.2f cx=%.2f cy=%.2f k1=%.4f k2=%.4f rmse=%.3fpx",
                      solved.fx, solved.fy, solved.cx, solved.cy, solved.k1, solved.k2, solved.reproj_rmse_px);
       } else {
         intr_ui.last_solve_ok = false;
@@ -645,9 +647,10 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
     }
 
     if (infer_ok) {
-      // Feed bit-perfect stock calibrationd.py logic from supercombo cameraOdometry pose every frame!
-      const double v_est = std::max(0.0, static_cast<double>(parsed.pose_trans[0]));
-      engine.calibrator().handle_v_ego(v_est);
+      // Feed bit-perfect stock calibrationd.py logic from real supercombo cameraOdometry pose.
+      // v_ego comes ONLY from real vehicle speed (0.0 m/s without CAN/Panda — NEVER faked from pose prior!).
+      constexpr double kRealVEgoMs = 0.0;
+      engine.calibrator().handle_v_ego(kRealVEgoMs);
       engine.calibrator().handle_cam_odom(
           {{parsed.pose_trans[0], parsed.pose_trans[1], parsed.pose_trans[2]}},
           {{parsed.pose_rot[0], parsed.pose_rot[1], parsed.pose_rot[2]}},

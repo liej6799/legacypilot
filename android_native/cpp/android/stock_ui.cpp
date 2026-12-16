@@ -137,6 +137,17 @@ void StockUi::update_device_info(const UiDeviceInfo& info) {
   dev_info_ = info;
 }
 
+void StockUi::on_intrinsics_solved(const UiDeviceInfo& info) {
+  dev_info_ = info;
+  settings_.intrinsics_preset = IntrinsicsPreset::CustomCalibrated;
+  save_settings();
+  screen_ = UiScreen::Settings;
+  settings_tab_ = SettingsTab::Camera;
+  cam_dropdown_open_ = false;
+  intr_dropdown_open_ = false;
+  show_board_guide_ = false;
+}
+
 UiRect StockUi::get_onroad_camera_rect(int fb_w, int fb_h) const noexcept {
   const float s = static_cast<float>(fb_h) / kRefHeight;
   const float sb_w = sidebar_visible_ ? (kSidebarWRef * s) : 0.0f;
@@ -234,28 +245,12 @@ void StockUi::draw_sidebar(int fb_w, int fb_h, float s, const HudMetrics& hud,
     canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 35.0f * s, text_rect, combined, kColWhite, TextAlign::Center);
   };
 
-  // Metric 1 (y=338): TEMP
+  // Exact stock Sidebar 3 metrics (selfdrive/ui/qt/sidebar.cc lines 82-108, 140-142)
+  (void)hud;
+  (void)calib;
   draw_metric(338.0f, "TEMP", "GOOD", kColGood);
-
-  // Metric 2 (y=496): MODEL FPS
-  char hz_str[32];
-  std::snprintf(hz_str, sizeof(hz_str), "%.0f HZ", hud.fps > 1.0 ? hud.fps : 20.0);
-  draw_metric(496.0f, "MODEL", hz_str, hud.fps >= 18.0 ? kColGood : kColWarning);
-
-  // Metric 3 (y=654): Live Calibration 0-100% status
-  char cal_str[32];
-  UiColor cal_col = kColWarning;
-  if (calib.status == LiveCalibrator::Status::Calibrated) {
-    std::snprintf(cal_str, sizeof(cal_str), "100%%");
-    cal_col = kColGood;
-  } else if (calib.status == LiveCalibrator::Status::Invalid) {
-    std::snprintf(cal_str, sizeof(cal_str), "INVALID");
-    cal_col = kColDanger;
-  } else {
-    std::snprintf(cal_str, sizeof(cal_str), "%d%%", calib.cal_perc);
-    cal_col = kColWarning;
-  }
-  draw_metric(654.0f, "CALIB", cal_str, cal_col);
+  draw_metric(496.0f, "NO", "PANDA", kColDanger);
+  draw_metric(654.0f, "CONNECT", "OFFLINE", kColWarning);
 
   // Bottom button (60, 860, 180, 180)
   const UiRect home_btn{60.0f * s, 860.0f * s, 180.0f * s, 180.0f * s};
@@ -327,9 +322,9 @@ void StockUi::draw_onroad_hud(const UiRect& cam_rect, float s, double time_sec,
                     max_rect.cx(), max_rect.y + 132.0f * s,
                     "\xe2\x80\x93", UiColor::hex(0x727272), TextAlign::Center, true);
 
-  // 5) Top-center current speed readout (176px Bold + 66px Regular)
-  const float pose_ms = std::max(0.0f, model_out.pose_trans[0]);
-  const float disp_speed = (pose_ms > 1.5f) ? (pose_ms * (settings_.is_metric ? 3.6f : 2.23694f)) : 0.0f;
+  // 5) Top-center current speed readout (exact stock onroad.cc:299-300, 432-436: real v_ego only, 0 when no CAN)
+  const float v_ego_ms = std::max(0.0f, static_cast<float>(calib.v_ego_ms));
+  const float disp_speed = v_ego_ms * (settings_.is_metric ? 3.6f : 2.23694f);
   char spd_buf[16];
   std::snprintf(spd_buf, sizeof(spd_buf), "%d", static_cast<int>(std::nearbyint(disp_speed)));
   canvas_.draw_text(FontStyle::InterBold, 176.0f * s,
@@ -352,84 +347,78 @@ void StockUi::draw_onroad_hud(const UiRect& cam_rect, float s, double time_sec,
                        {wheel_cx - img_sz * 0.5f, wheel_cy - img_sz * 0.5f, img_sz, img_sz},
                        kColWhite.with_alpha(settings_.openpilot_enabled ? 1.0f : 0.6f));
 
-  // 7) Bottom-left Driver Monitoring face icon
-  const float dm_cx = settings_.is_rhd ? (cam_rect.right() - margin - btn_sz * 0.5f)
-                                       : (cam_rect.x + margin + btn_sz * 0.5f);
-  const float dm_cy = cam_rect.bottom() - margin - btn_sz * 0.5f;
-  canvas_.fill_circle(dm_cx, dm_cy, btn_sz * 0.5f, UiColor::rgba8(0, 0, 0, 70));
-  canvas_.draw_texture(tex_driver_face_,
-                       {dm_cx - img_sz * 0.5f, dm_cy - img_sz * 0.5f, img_sz, img_sz},
-                       kColWhite.with_alpha(0.35f));
+  // Determine active stock OnroadAlerts (either temporary alert OR stock calibration_incomplete_alert / calibrationInvalid)
+  const bool temp_alert = (time_sec < alert_until_sec_ && !alert_text1_.empty());
+  const bool calib_alert = (!temp_alert && calib.status != LiveCalibrator::Status::Calibrated);
+  const bool any_alert = temp_alert || calib_alert;
 
-  // 8) Live Calibration Progress Pill (0-100%) on Onroad when calibrating / invalid (stock calibration alert!)
-  const bool alert_active = (time_sec < alert_until_sec_ && !alert_text1_.empty());
-  if (!alert_active && calib.status != LiveCalibrator::Status::Calibrated) {
-    const float cw = std::min(740.0f * s, cam_rect.w * 0.52f);
-    const float ch = 122.0f * s;
-    const UiRect cr{cam_rect.cx() - cw * 0.5f, cam_rect.bottom() - ch - 86.0f * s, cw, ch};
-    const bool is_inv = (calib.status == LiveCalibrator::Status::Invalid);
-    const UiColor bg = is_inv ? kColDanger.with_alpha(0.88f) : UiColor::rgba8(18, 24, 34, 200);
-    const UiColor border_c = is_inv ? kColWhite.with_alpha(0.35f) : UiColor::rgba8(255, 255, 255, 65);
-    canvas_.fill_rounded_rect(cr, 22.0f * s, bg, 2.0f * s, border_c);
-
-    char cal_title[64];
-    if (is_inv) {
-      std::snprintf(cal_title, sizeof(cal_title), "Calibration Invalid — Remount Device");
-    } else if (calib.status == LiveCalibrator::Status::Recalibrating) {
-      std::snprintf(cal_title, sizeof(cal_title), "Recalibrating: %d%%", calib.cal_perc);
-    } else {
-      std::snprintf(cal_title, sizeof(cal_title), "Calibration in Progress: %d%%", calib.cal_perc);
-    }
-    canvas_.draw_text(FontStyle::InterSemiBold, 32.0f * s, cr.cx(), cr.y + 30.0f * s,
-                      cal_title, kColWhite, TextAlign::Center, true);
-
-    // 0-100% progress bar
-    const float bw = cr.w - 64.0f * s;
-    const float bh = 12.0f * s;
-    const UiRect track{cr.x + 32.0f * s, cr.y + 60.0f * s, bw, bh};
-    canvas_.fill_rounded_rect(track, bh * 0.5f, UiColor::rgba8(255, 255, 255, 45));
-    const float frac = std::clamp(calib.cal_perc / 100.0f, 0.0f, 1.0f);
-    if (frac > 0.005f) {
-      canvas_.fill_rounded_rect({track.x, track.y, bw * frac, bh}, bh * 0.5f,
-                                is_inv ? kColWarning : kColToggleOn);
-    }
-
-    char sub[96];
-    std::snprintf(sub, sizeof(sub), "%s  |  P: %.2f deg  Y: %.2f deg",
-                  calib.reject_reason, calib.smooth_rpy[1] * kRadToDeg, calib.smooth_rpy[2] * kRadToDeg);
-    canvas_.draw_text(FontStyle::InterRegular, 24.0f * s, cr.cx(), cr.y + 96.0f * s,
-                      sub, kColWhite.with_alpha(0.78f), TextAlign::Center, true);
+  // 7) Bottom-left Driver Monitoring face icon (stock onroad.cc:439 hides bottom icons while an alert is active)
+  if (!any_alert) {
+    const float dm_cx = settings_.is_rhd ? (cam_rect.right() - margin - btn_sz * 0.5f)
+                                         : (cam_rect.x + margin + btn_sz * 0.5f);
+    const float dm_cy = cam_rect.bottom() - margin - btn_sz * 0.5f;
+    canvas_.fill_circle(dm_cx, dm_cy, btn_sz * 0.5f, UiColor::rgba8(0, 0, 0, 70));
+    canvas_.draw_texture(tex_driver_face_,
+                         {dm_cx - img_sz * 0.5f, dm_cy - img_sz * 0.5f, img_sz, img_sz},
+                         kColWhite.with_alpha(0.35f));
   }
 
-  // 9) Optional subtle bottom-right live 20 Hz telemetry pill
+  // 8) Exact stock OnroadAlerts (selfdrive/ui/qt/onroad.cc:143-198 + events.py:244-250)
+  if (temp_alert) {
+    const float ah = alert_text2_.empty() ? (271.0f * s) : (420.0f * s);
+    const float am = 40.0f * s;
+    const UiRect ar{cam_rect.x + am, cam_rect.bottom() - ah + am, cam_rect.w - 2.0f * am, ah - 2.0f * am};
+    canvas_.fill_gradient_rounded_rect(ar, 30.0f * s, alert_color_, alert_color_.with_alpha(0.95f), false);
+    if (alert_text2_.empty()) {
+      canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 74.0f * s, ar, alert_text1_, kColWhite, TextAlign::Center);
+    } else {
+      canvas_.draw_text(FontStyle::InterBold, 88.0f * s, ar.cx(), ar.cy() - 50.0f * s,
+                        alert_text1_, kColWhite, TextAlign::Center, true);
+      canvas_.draw_text(FontStyle::InterRegular, 66.0f * s, ar.cx(), ar.cy() + 66.0f * s,
+                        alert_text2_, kColWhite, TextAlign::Center, true);
+    }
+  } else if (calib_alert) {
+    // Stock AlertSize::MID (h=420, margin=40, radius=30), AlertStatus::NORMAL (#151515F1) or CRITICAL (#C92231F1)
+    const float ah = 420.0f * s;
+    const float am = 40.0f * s;
+    const UiRect ar{cam_rect.x + am, cam_rect.bottom() - ah + am, cam_rect.w - 2.0f * am, ah - 2.0f * am};
+    const bool is_inv = (calib.status == LiveCalibrator::Status::Invalid);
+    const UiColor base_col = is_inv ? UiColor::rgba8(0xC9, 0x22, 0x31, 0xF1)
+                                    : UiColor::rgba8(0x15, 0x15, 0x15, 0xF1);
+    const UiColor bot_col = is_inv ? UiColor::rgba8(0x96, 0x18, 0x24, 0xF1)
+                                   : UiColor::rgba8(0x0D, 0x0D, 0x0D, 0xF1);
+    canvas_.fill_gradient_rounded_rect(ar, 30.0f * s, base_col, bot_col, false);
+
+    char t1[96], t2[96];
+    if (is_inv) {
+      std::snprintf(t1, sizeof(t1), "Calibration Invalid");
+      std::snprintf(t2, sizeof(t2), "Remount Device & Recalibrate");
+    } else {
+      const char* first = (calib.status == LiveCalibrator::Status::Recalibrating) ? "Recalibration" : "Calibration";
+      std::snprintf(t1, sizeof(t1), "%s in Progress: %d%%", first, calib.cal_perc);
+      std::snprintf(t2, sizeof(t2), "Drive Above %s", settings_.is_metric ? "24 km/h" : "15 mph");
+    }
+    canvas_.draw_text(FontStyle::InterBold, 88.0f * s, ar.cx(), ar.cy() - 50.0f * s,
+                      t1, kColWhite, TextAlign::Center, true);
+    canvas_.draw_text(FontStyle::InterRegular, 66.0f * s, ar.cx(), ar.cy() + 66.0f * s,
+                      t2, kColWhite, TextAlign::Center, true);
+  }
+
+  // 9) Optional subtle bottom-right live 20 Hz telemetry pill (placed above alert or bottom-right)
   if (settings_.show_perf_badge) {
     char perf[160];
-    std::snprintf(perf, sizeof(perf), "%.1f Hz | E2E %.1fms | INF %.1fms | CAL %d%% | %s",
-                  hud.fps, hud.e2e_ms, hud.inference_ms, calib.cal_perc, hud.zero_copy_mode);
+    std::snprintf(perf, sizeof(perf), "%.1f Hz | E2E %.1fms | INF %.1fms | %s",
+                  hud.fps, hud.e2e_ms, hud.inference_ms, hud.zero_copy_mode);
     const float pw = canvas_.measure_text(FontStyle::Mono, 23.0f * s, perf) + 32.0f * s;
     const float ph = 46.0f * s;
     const float px = settings_.is_rhd ? (cam_rect.x + 28.0f * s) : (cam_rect.right() - 28.0f * s - pw);
-    const UiRect pr{px, cam_rect.bottom() - 28.0f * s - ph, pw, ph};
+    const float py = any_alert ? (cam_rect.bottom() - 420.0f * s - 16.0f * s)
+                               : (cam_rect.bottom() - 28.0f * s - ph);
+    const UiRect pr{px, py, pw, ph};
     canvas_.fill_rounded_rect(pr, 14.0f * s, UiColor::rgba8(12, 16, 22, 175),
                               1.5f * s, UiColor::rgba8(255, 255, 255, 55));
     canvas_.draw_text_in_rect(FontStyle::Mono, 23.0f * s, pr, perf,
                               UiColor::hex(0x80D8A6), TextAlign::Center);
-  }
-
-  // 10) Stock OnroadAlerts temporary banner
-  if (alert_active) {
-    const float ah = alert_text2_.empty() ? (220.0f * s) : (320.0f * s);
-    const float am = 40.0f * s;
-    const UiRect ar{cam_rect.x + am, cam_rect.bottom() - ah + am, cam_rect.w - 2.0f * am, ah - 2.0f * am};
-    canvas_.fill_gradient_rounded_rect(ar, 30.0f * s, alert_color_, alert_color_.with_alpha(0.92f), false);
-    if (alert_text2_.empty()) {
-      canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 68.0f * s, ar, alert_text1_, kColWhite, TextAlign::Center);
-    } else {
-      canvas_.draw_text(FontStyle::InterBold, 74.0f * s, ar.cx(), ar.y + ar.h * 0.38f,
-                        alert_text1_, kColWhite, TextAlign::Center, true);
-      canvas_.draw_text(FontStyle::InterRegular, 50.0f * s, ar.cx(), ar.y + ar.h * 0.72f,
-                        alert_text2_, kColWhite.with_alpha(0.9f), TextAlign::Center, true);
-    }
   }
 }
 
@@ -696,99 +685,74 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
     draw_toggle_row({inner_x, start_y + 4 * row_h, inner_w, row_h}, s, tex_icon_road_,
                     "Show Live 20 Hz Telemetry", "Display compact FPS and latency badge onroad", settings_.show_perf_badge);
   } else if (settings_tab_ == SettingsTab::Device) {
-    // Live Calibration Status + Full Capture Diagnostics Card
-    const UiRect cal_card{inner_x, panel.y + 36.0f * s, inner_w, 468.0f * s};
-    canvas_.fill_rounded_rect(cal_card, 20.0f * s, UiColor::hex(0x1E1E1E),
-                              1.5f * s, UiColor::rgba8(255, 255, 255, 35));
-    const float cx = cal_card.x + 34.0f * s;
-    const float cw = cal_card.w - 68.0f * s;
-
-    canvas_.draw_text(FontStyle::InterMedium, 38.0f * s, cx, cal_card.y + 44.0f * s,
-                      "Live Calibration (Stock calibrationd)", kColWhite, TextAlign::Left, true);
-
-    char st_pill[48];
-    std::snprintf(st_pill, sizeof(st_pill), "%s  %d%%",
-                  LiveCalibrator::status_name(calib.status), calib.cal_perc);
-    UiColor pill_col = kColBluePrimary;
-    if (calib.status == LiveCalibrator::Status::Calibrated) pill_col = kColToggleOn;
-    else if (calib.status == LiveCalibrator::Status::Invalid) pill_col = kColDanger;
-    const float pw = canvas_.measure_text(FontStyle::InterSemiBold, 28.0f * s, st_pill) + 38.0f * s;
-    const UiRect pill_r{cx + cw - pw, cal_card.y + 20.0f * s, pw, 48.0f * s};
-    canvas_.fill_rounded_rect(pill_r, 24.0f * s, pill_col);
-    canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 28.0f * s, pill_r, st_pill, kColWhite, TextAlign::Center);
-
-    // 0-100% Progress bar
-    const UiRect bar_tr{cx, cal_card.y + 84.0f * s, cw, 16.0f * s};
-    canvas_.fill_rounded_rect(bar_tr, 8.0f * s, UiColor::hex(0x383838));
-    const float frac = std::clamp(calib.cal_perc / 100.0f, 0.0f, 1.0f);
-    if (frac > 0.005f) {
-      canvas_.fill_rounded_rect({bar_tr.x, bar_tr.y, cw * frac, 16.0f * s}, 8.0f * s, pill_col);
-    }
-
-    char l_rpy[128], l_blk[128], l_pose[128], l_obs[128];
-    std::snprintf(l_rpy, sizeof(l_rpy),
-                  "RPY: roll=%+.2f  pitch=%+.2f  yaw=%+.2f deg  |  spread=%.2f deg  |  h=%.2fm",
-                  calib.smooth_rpy[0] * kRadToDeg, calib.smooth_rpy[1] * kRadToDeg,
-                  calib.smooth_rpy[2] * kRadToDeg,
-                  std::max({calib.rpy_spread[0], calib.rpy_spread[1], calib.rpy_spread[2]}) * kRadToDeg,
-                  calib.height);
-    std::snprintf(l_blk, sizeof(l_blk),
-                  "Blocks: %d / 5 needed (max 50)  |  Block Sample: %d / 100  |  Accepted: %llu / %llu",
-                  calib.valid_blocks, calib.block_sample_idx,
-                  static_cast<unsigned long long>(calib.total_accepted),
-                  static_cast<unsigned long long>(calib.total_frames));
-    std::snprintf(l_pose, sizeof(l_pose),
-                  "Captured Pose: v=(%.2f, %.2f, %.2f) m/s  rotZ=%.2f deg/s  std=%.2f deg",
-                  calib.last_trans[0], calib.last_trans[1], calib.last_trans[2],
-                  calib.last_rot[2] * kRadToDeg, calib.last_vel_angle_std * kRadToDeg);
-    std::snprintf(l_obs, sizeof(l_obs),
-                  "Observed Frame: pitch=%+.2f deg  yaw=%+.2f deg  |  v_ego=%.1f m/s",
-                  calib.last_observed_rpy[1] * kRadToDeg, calib.last_observed_rpy[2] * kRadToDeg,
-                  calib.v_ego_ms);
-
-    canvas_.draw_text(FontStyle::Mono, 24.0f * s, cx, cal_card.y + 138.0f * s, l_rpy, UiColor::hex(0x80D8A6), TextAlign::Left, true);
-    canvas_.draw_text(FontStyle::InterRegular, 27.0f * s, cx, cal_card.y + 194.0f * s, l_blk, kColWhite, TextAlign::Left, true);
-    canvas_.draw_text(FontStyle::Mono, 23.0f * s, cx, cal_card.y + 252.0f * s, l_pose, UiColor::hex(0xCCCCCC), TextAlign::Left, true);
-    canvas_.draw_text(FontStyle::Mono, 23.0f * s, cx, cal_card.y + 302.0f * s, l_obs, UiColor::hex(0xA8A8A8), TextAlign::Left, true);
-
-    // Filter Gate Badges: [SPEED] [STRAIGHT] [CERTAIN] + live capture status reason
-    auto draw_gate = [&](float gx, const char* name, bool ok) -> float {
-      const float gw = canvas_.measure_text(FontStyle::InterSemiBold, 24.0f * s, name) + 32.0f * s;
-      const UiRect gr{gx, cal_card.y + 372.0f * s, gw, 50.0f * s};
-      canvas_.fill_rounded_rect(gr, 12.0f * s, ok ? kColToggleOn.with_alpha(0.85f) : UiColor::hex(0x383838),
-                                1.5f * s, ok ? kColToggleOn : UiColor::rgba8(255, 255, 255, 45));
-      canvas_.draw_text_in_rect(FontStyle::InterSemiBold, 24.0f * s, gr, name,
-                                ok ? kColWhite : UiColor::hex(0x999999), TextAlign::Center);
-      return gx + gw + 14.0f * s;
-    };
-    float gx = cx;
-    gx = draw_gate(gx, "SPEED >15mph", calib.gate_speed_ok);
-    gx = draw_gate(gx, "STRAIGHT <2d/s", calib.gate_yaw_rate_ok);
-    gx = draw_gate(gx, "CERTAIN <0.25d", calib.gate_std_ok);
-    canvas_.draw_text(FontStyle::InterMedium, 28.0f * s, cx + cw, cal_card.y + 397.0f * s,
-                      calib.reject_reason, calib.last_accepted ? kColToggleOn : kColWarning,
-                      TextAlign::Right, true);
-
-    // Compact hardware & live performance rows below calibration card
+    // Exact stock DevicePanel (selfdrive/ui/qt/offroad/settings.cc:229-346)
     char perf_v[96], cam_v[96];
     std::snprintf(cam_v, sizeof(cam_v), "%s  %dx%d (%s)",
                   dev_info_.active_camera_label.c_str(), dev_info_.cam_w, dev_info_.cam_h,
                   dev_info_.zero_copy_mode.c_str());
     std::snprintf(perf_v, sizeof(perf_v), "%.1f Hz | E2E %.1fms | INF %.1fms | GL %.1fms",
                   hud.fps, hud.e2e_ms, hud.inference_ms, hud.gl_ms);
-    draw_label_row(cal_card.bottom() + 26.0f * s, 96.0f * s, "GPU / Camera", cam_v);
-    draw_label_row(cal_card.bottom() + 128.0f * s, 96.0f * s, "Live Performance", perf_v);
 
-    // Action buttons
-    const UiRect btn_reset{inner_x, panel.bottom() - 140.0f * s, 430.0f * s, 96.0f * s};
-    canvas_.fill_rounded_rect(btn_reset, 48.0f * s, UiColor::hex(0x393939));
-    canvas_.draw_text_in_rect(FontStyle::InterMedium, 36.0f * s, btn_reset,
-                              "Reset Calibration", UiColor::hex(0xE4E4E4), TextAlign::Center);
+    float y = panel.y + 42.0f * s;
+    draw_label_row(y, 112.0f * s, "Dongle ID", "native-android");
+    y += 118.0f * s;
+    draw_label_row(y, 112.0f * s, "GPU / Camera", cam_v);
+    y += 118.0f * s;
 
-    const UiRect btn_offroad{inner_x + 470.0f * s, panel.bottom() - 140.0f * s, 430.0f * s, 96.0f * s};
-    canvas_.fill_rounded_rect(btn_offroad, 48.0f * s, kColBluePrimary);
-    canvas_.draw_text_in_rect(FontStyle::InterMedium, 36.0f * s, btn_offroad,
-                              "Offroad Home", kColWhite, TextAlign::Center);
+    // Exact stock ButtonControl: "Reset Calibration" + "RESET" pill (250x100, radius=50, #393939)
+    const UiRect row_cal{inner_x, y, inner_w, 120.0f * s};
+    canvas_.draw_text_in_rect(FontStyle::InterRegular, 50.0f * s, row_cal, "Reset Calibration", kColWhite, TextAlign::Left);
+    const UiRect btn_reset{row_cal.right() - 250.0f * s, row_cal.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
+    canvas_.fill_rounded_rect(btn_reset, 50.0f * s, UiColor::hex(0x393939));
+    canvas_.draw_text_in_rect(FontStyle::InterMedium, 35.0f * s, btn_reset,
+                              "RESET", UiColor::hex(0xE4E4E4), TextAlign::Center);
+    y += 126.0f * s;
+
+    // Exact stock DevicePanel::updateCalibDescription() text + live captured calibrationd data
+    if (show_calib_desc_) {
+      const float dx = inner_x + 36.0f * s;
+      canvas_.draw_text(FontStyle::InterRegular, 31.0f * s, dx, y + 20.0f * s,
+                        "openpilot requires the device to be mounted within 4 deg left or right and within",
+                        UiColor::hex(0x9A9A9A), TextAlign::Left, true);
+      canvas_.draw_text(FontStyle::InterRegular, 31.0f * s, dx, y + 62.0f * s,
+                        "5 deg up or 8 deg down. openpilot is continuously calibrating, resetting is rarely required.",
+                        UiColor::hex(0x9A9A9A), TextAlign::Left, true);
+
+      const double pitch_deg = calib.smooth_rpy[1] * kRadToDeg;
+      const double yaw_deg = calib.smooth_rpy[2] * kRadToDeg;
+      char dline1[160], dline2[160];
+      if (calib.status != LiveCalibrator::Status::Uncalibrated) {
+        std::snprintf(dline1, sizeof(dline1),
+                      "Your device is pointed %.1f deg %s and %.1f deg %s.  (%s %d%%, blocks %d/5)",
+                      std::abs(pitch_deg), pitch_deg > 0 ? "down" : "up",
+                      std::abs(yaw_deg), yaw_deg > 0 ? "left" : "right",
+                      LiveCalibrator::status_name(calib.status), calib.cal_perc, calib.valid_blocks);
+      } else {
+        std::snprintf(dline1, sizeof(dline1),
+                      "Status: %s (%d%%)  |  Blocks: %d/5 (sample %d/100)  |  v_ego: %.1f m/s (%s)",
+                      LiveCalibrator::status_name(calib.status), calib.cal_perc,
+                      calib.valid_blocks, calib.block_sample_idx, calib.v_ego_ms, calib.reject_reason);
+      }
+      std::snprintf(dline2, sizeof(dline2),
+                    "Captured pose: v=(%.2f, %.2f, %.2f) m/s  rotZ=%.2f deg/s  std=%.2f deg  h=%.2fm",
+                    calib.last_trans[0], calib.last_trans[1], calib.last_trans[2],
+                    calib.last_rot[2] * kRadToDeg, calib.last_vel_angle_std * kRadToDeg, calib.height);
+      canvas_.draw_text(FontStyle::InterRegular, 30.0f * s, dx, y + 114.0f * s, dline1, UiColor::hex(0xD0D0D0), TextAlign::Left, true);
+      canvas_.draw_text(FontStyle::Mono, 24.0f * s, dx, y + 158.0f * s, dline2, UiColor::hex(0x80D8A6), TextAlign::Left, true);
+      y += 196.0f * s;
+    }
+    canvas_.fill_rect({inner_x, y, inner_w, 2.0f * s}, UiColor::rgba8(255, 255, 255, 30));
+    y += 14.0f * s;
+
+    draw_label_row(y, 112.0f * s, "Live Performance", perf_v);
+    y += 124.0f * s;
+
+    // Stock ButtonControl: Offroad Home
+    const UiRect row_off{inner_x, y, inner_w, 118.0f * s};
+    canvas_.draw_text_in_rect(FontStyle::InterRegular, 50.0f * s, row_off, "Offroad Home", kColWhite, TextAlign::Left);
+    const UiRect btn_offroad{row_off.right() - 250.0f * s, row_off.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
+    canvas_.fill_rounded_rect(btn_offroad, 50.0f * s, kColBluePrimary);
+    canvas_.draw_text_in_rect(FontStyle::InterMedium, 35.0f * s, btn_offroad, "OPEN", kColWhite, TextAlign::Center);
   } else {
     // Software tab
     const std::pair<const char*, const char*> rows[5] = {
@@ -1291,13 +1255,20 @@ void StockUi::handle_tap(float x, float y) {
         }
       }
     } else if (settings_tab_ == SettingsTab::Device) {
-      const UiRect btn_reset{inner_x, panel.bottom() - 140.0f * s, 430.0f * s, 96.0f * s};
-      const UiRect btn_offroad{inner_x + 470.0f * s, panel.bottom() - 140.0f * s, 430.0f * s, 96.0f * s};
+      float y = panel.y + 42.0f * s + 118.0f * s + 118.0f * s;
+      const UiRect row_cal{inner_x, y, inner_w, 120.0f * s};
+      const UiRect btn_reset{row_cal.right() - 250.0f * s, row_cal.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
       if (btn_reset.contains(x, y)) {
         settings_.reset_calibration_requested = true;
-        trigger_alert("Calibration Reset", "Re-centering road view", kColWarning, 2.0);
         return;
       }
+      if (row_cal.contains(x, y)) {
+        show_calib_desc_ = !show_calib_desc_;
+        return;
+      }
+      y += 126.0f * s + (show_calib_desc_ ? 196.0f * s : 0.0f) + 14.0f * s + 124.0f * s;
+      const UiRect row_off{inner_x, y, inner_w, 118.0f * s};
+      const UiRect btn_offroad{row_off.right() - 250.0f * s, row_off.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
       if (btn_offroad.contains(x, y)) {
         screen_ = UiScreen::HomeOffroad;
         return;

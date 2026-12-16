@@ -97,6 +97,7 @@ class StockUi {
   void set_boot_progress(float progress_01, const std::string& status_text);
   void on_engine_ready(const UiDeviceInfo& info);
   void update_device_info(const UiDeviceInfo& info);
+  void on_intrinsics_solved(const UiDeviceInfo& info);
 
   // Computes the active camera viewport rectangle (for Onroad or IntrinsicCalib page)
   UiRect get_onroad_camera_rect(int fb_w, int fb_h) const noexcept;
@@ -169,6 +170,7 @@ class StockUi {
   bool cam_dropdown_open_ = false;
   bool intr_dropdown_open_ = false;
   bool show_board_guide_ = false;
+  bool show_calib_desc_ = true;
 
   float boot_progress_ = 0.08f;
   std::string boot_status_ = "Loading openpilot...";
