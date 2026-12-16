@@ -36,6 +36,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
 👉 **Complete symbol-by-symbol specification (all 163 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
+🔍 **Independent Missing-Features & Stock Gap Audit (30 unported daemons, 31 core gaps, 65 remaining events)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
 
 
 ## About
