@@ -122,7 +122,9 @@ find_library(JNIGRAPHICS_LIB jnigraphics)
 find_library(DL_LIB dl)
 
 target_link_libraries(legacypilot_native PRIVATE
+    -Wl,--whole-archive
     lp_solvers
+    -Wl,--no-whole-archive
     ${ACADOS_ARM64_LIB}/libacados.a
     ${ACADOS_ARM64_LIB}/libhpipm.a
     ${ACADOS_ARM64_LIB}/libblasfeo.a
