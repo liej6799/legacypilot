@@ -1255,8 +1255,8 @@ void StockUi::handle_tap(float x, float y) {
         }
       }
     } else if (settings_tab_ == SettingsTab::Device) {
-      float y = panel.y + 42.0f * s + 118.0f * s + 118.0f * s;
-      const UiRect row_cal{inner_x, y, inner_w, 120.0f * s};
+      float row_y = panel.y + 42.0f * s + 118.0f * s + 118.0f * s;
+      const UiRect row_cal{inner_x, row_y, inner_w, 120.0f * s};
       const UiRect btn_reset{row_cal.right() - 250.0f * s, row_cal.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
       if (btn_reset.contains(x, y)) {
         settings_.reset_calibration_requested = true;
@@ -1266,8 +1266,8 @@ void StockUi::handle_tap(float x, float y) {
         show_calib_desc_ = !show_calib_desc_;
         return;
       }
-      y += 126.0f * s + (show_calib_desc_ ? 196.0f * s : 0.0f) + 14.0f * s + 124.0f * s;
-      const UiRect row_off{inner_x, y, inner_w, 118.0f * s};
+      row_y += 126.0f * s + (show_calib_desc_ ? 196.0f * s : 0.0f) + 14.0f * s + 124.0f * s;
+      const UiRect row_off{inner_x, row_y, inner_w, 118.0f * s};
       const UiRect btn_offroad{row_off.right() - 250.0f * s, row_off.cy() - 50.0f * s, 250.0f * s, 100.0f * s};
       if (btn_offroad.contains(x, y)) {
         screen_ = UiScreen::HomeOffroad;
