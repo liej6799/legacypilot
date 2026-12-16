@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- comma.ai Panda (VID 0xbbaa = 48042, PID 0xddcc = 56780 app / 0xddee = 56814 bootstub) -->
+    <usb-device vendor-id="48042" product-id="56780" />
+    <usb-device vendor-id="48042" product-id="56814" />
+</resources>

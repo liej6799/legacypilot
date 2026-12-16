@@ -15,6 +15,7 @@
 #include "../core/driving_engine.hpp"
 #include "../core/intrinsic_calibrator.hpp"
 #include "../core/location_service.hpp"
+#include "../core/panda_service.hpp"
 #include "../core/params_service.hpp"
 #include "../core/planner_service.hpp"
 #include "../core/process_manager.hpp"
@@ -101,6 +102,8 @@ class NativePipeline {
   void on_surface_changed(int width, int height);
   void on_surface_destroyed();
   void on_touch(int action, float x, float y);
+  void on_panda_usb_attached(int fd, std::string serial, uint16_t vid, uint16_t pid);
+  void on_panda_usb_detached();
   void stop();
 
  private:
@@ -110,6 +113,7 @@ class NativePipeline {
 
   // Managed thread entry points (each supervised by ProcessManager / managerd)
   void thread_thermald(ThreadContext& ctx);
+  void thread_pandad(ThreadContext& ctx);
   void thread_sensord(ThreadContext& ctx);
   void thread_camerad(ThreadContext& ctx);
   void thread_modeld(ThreadContext& ctx);
@@ -144,6 +148,15 @@ class NativePipeline {
   std::condition_variable touch_cv_;
   std::deque<TouchEvent> touch_queue_;
   std::atomic<bool> touch_pending_{false};
+
+  // One-time Panda USB FD handoff state (Kotlin UsbManager -> native pandad thread)
+  std::mutex panda_usb_mtx_;
+  std::condition_variable panda_usb_cv_;
+  int panda_usb_fd_ = -1;
+  std::string panda_usb_serial_;
+  uint16_t panda_usb_vid_ = 0;
+  uint16_t panda_usb_pid_ = 0;
+  uint64_t panda_usb_gen_ = 0;
 
   // Cross-thread shared configuration & status (guarded by cfg_mtx_)
   mutable std::mutex cfg_mtx_;

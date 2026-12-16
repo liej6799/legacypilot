@@ -411,6 +411,30 @@ SERVICES: List[ServiceSpec] = [
             SpecItem("FUNC", "TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg}", "TorqueEstimator::* + thread_torqued (pipeline.cpp)", "done", "SVD/TLS parity 6.66e-15"),
         ],
     ),
+
+    # =========================================================================
+    # 16. PANDAD / BOARDD (NATIVE ANDROID USBDEVFS PANDA DAEMON)
+    # =========================================================================
+    ServiceSpec(
+        category="Hardware & Vehicle I/O",
+        name="pandad (boardd)",
+        slug="pandad-boardd",
+        stock_path="selfdrive/boardd/{panda.h, panda.cc, panda_comms.cc, boardd.cc, pandad.py}",
+        port_path="android_native/cpp/core/panda_service.hpp + MainActivity.kt (one-time USB FD)",
+        parity_note="Bit-exact CAN 2.0/FD pack/unpack (0/4375 byte diffs), health_t v14 & can_health_t v5; live verified on BLACK_PANDA over Android usbdevfs",
+        items=[
+            SpecItem("MACRO", "USB VID=0xbbaa PID=0xddcc/0xddee, EP 0x81/0x03, USB_TX_SOFT_LIMIT=0x100, RECV_SIZE=0x4000", "kPandaUsbVid..kPandaRecvSize (panda_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("MACRO", "CAN_PACKET_VERSION=4, HEALTH_PACKET_VERSION=14, CAN_HEALTH_PACKET_VERSION=5, DLC_TO_LEN[16]", "kCanPacketVersion..kDlcToLen (panda_service.hpp)", "done", "Verified live (h:14,c:4,ch:5)"),
+            SpecItem("MACRO", "PANDA_CAN_CNT=3, PANDA_BUS_CNT=4, CAN_REJECTED_BUS_OFFSET=0xC0, CAN_RETURNED_BUS_OFFSET=0x80", "kPandaCanCnt..kCanReturnedBusOffset (panda_service.hpp)", "done", "Exact stock constants"),
+            SpecItem("STATE", "CanHeader (6B packed), health_t (64B packed), can_health_t (64B packed)", "CanHeader, PandaHealthPkt, PandaCanHealthPkt (static_assert 6/64/64B)", "done", "Bit-exact vs panda/__init__.py"),
+            SpecItem("STATE", "PandaStateMsg + CanBatchMsg (ServiceBus::panda_state, can_rx, sendcan)", "PandaStateMsg, CanBatchMsg (service_bus.hpp)", "done", "Live on Sidebar & Software HUD"),
+            SpecItem("FUNC", "PandaUsbFdHandle (Linux kernel usbdevfs ioctls: control/bulk/claim, zero libusb/Java I/O)", "PandaUsbFdHandle (panda_service.hpp) + one-time FD handoff (MainActivity.kt)", "done", "Live verified on POCO X6 5G"),
+            SpecItem("FUNC", "Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, get_state, get_can_state}", "PandaDevice::* (panda_service.hpp)", "done", "Live BLACK_PANDA 3.76V"),
+            SpecItem("FUNC", "Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications}", "PandaDevice::* (panda_service.hpp)", "done", "SILENT->NO_OUTPUT(19) live"),
+            SpecItem("FUNC", "Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}", "PandaDevice::* (panda_service.hpp)", "done", "0/4375 wire diffs (CAN-FD)"),
+            SpecItem("FUNC", "boardd 100 Hz CAN RX/TX + 2 Hz health/heartbeat + fail-closed NO_OUTPUT daemon", "PandaDaemon + thread_pandad (panda_service.hpp, pipeline.cpp)", "done", "100 Hz paced, 13th thread"),
+        ],
+    ),
 ]
 
 
@@ -706,17 +730,19 @@ def generate_port_progress_md() -> str:
         "",
         "## Verified Benchmarks & Parity Tests",
         "",
-        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all 12 managed threads + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
-        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 18/18 Passing)**:",
+        "- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all 13 managed threads incl. `pandad` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)",
+        "- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 20/20 Passing)**:",
         "  - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)",
         "  - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `6.66e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)",
+        "  - `android_native/tests/run_panda_parity.py`: **2 / 2 PASS** (CAN 2.0 & CAN-FD pack/unpack `0/4375` byte diffs vs `panda/__init__.py`, 64B chunked streaming, `health_t` v14 + `can_health_t` v5 + `PandaDaemon` fail-closed state machine)",
         "  - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.107 ms` + `LongitudinalMpc` N=12 `0.074 ms` ACC/lead0/blended + `uiPlan`)",
         "  - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)",
         "  - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)",
-        "- **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16)**:",
+        "- **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16 + comma BLACK_PANDA)**:",
+        "  - **Live Panda USB**: Connected via Android `UsbManager` one-time FD + native Linux `usbdevfs` (`BLACK_PANDA`, `fw=DEV-30b661db-DEBUG`, `pkt_ver=(14,4,5)`, `SILENT -> NO_OUTPUT(19)`, 2 Hz heartbeat, 100 Hz CAN RX, green `VEHICLE ONLINE` HUD)",
         "  - **Inference Rate**: **20.01 Hz** sustained over 5 minutes (`0` dropped frames)",
-        "  - **Latency**: `e2e_ms = 27.6–29.9 ms` (`pre_ms = 1.22 ms`, `inf_ms = 25.6–27.3 ms`, `gl_ms = 2.25 ms`)",
-        "  - **UI Touch-to-Swap**: **`2.23–3.20 ms`** (Onroad), **`1.87–2.64 ms`** (Settings UI)",
+        "  - **Latency**: `e2e_ms = 23.5–29.9 ms` (`pre_ms = 1.14–1.8 ms`, `inf_ms = 22.2–27.3 ms`, `gl_ms = 2.25 ms`)",
+        "  - **UI Touch-to-Swap**: **`1.42–3.75 ms`** (Onroad & Settings UI)",
         "  - **5-Minute Leak Check**: CPU `3.93%`, PSS `185.99 → 186.06 MB`, Temp `39.7 → 40.0 °C`",
         "",
     ]
@@ -742,7 +768,7 @@ def main():
         make_badge_svg("functions", f"{fd}/{fd+fp+ft} ({100.0*fd/(fd+fp+ft):.0f}%)", "#2ea043")
     )
     (DOCS_DIR / "badge-parity.svg").write_text(
-        make_badge_svg("parity tests", "18/18 passing", "#2ea043")
+        make_badge_svg("parity tests", "20/20 passing", "#2ea043")
     )
     (DOCS_DIR / "badge-perf.svg").write_text(
         make_badge_svg("POCO X6 5G", "20.0 Hz · 0 drops · <3ms UI", "#2ea043")

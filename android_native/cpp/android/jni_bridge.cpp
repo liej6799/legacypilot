@@ -68,6 +68,32 @@ Java_com_legacypilot_nativeapp_MainActivity_nativeOnTouch(
 }
 
 JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnPandaUsbAttached(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jint fd, jstring j_serial, jint vid, jint pid) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (!pipe) return;
+  std::string serial;
+  if (j_serial) {
+    const char* chars = env->GetStringUTFChars(j_serial, nullptr);
+    if (chars) {
+      serial = chars;
+      env->ReleaseStringUTFChars(j_serial, chars);
+    }
+  }
+  pipe->on_panda_usb_attached(static_cast<int>(fd), std::move(serial),
+                              static_cast<uint16_t>(vid), static_cast<uint16_t>(pid));
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnPandaUsbDetached(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) {
+    pipe->on_panda_usb_detached();
+  }
+}
+
+JNIEXPORT void JNICALL
 Java_com_legacypilot_nativeapp_MainActivity_nativeDestroy(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
   auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);

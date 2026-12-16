@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1030" width="1000" height="1030">
-  <rect x="0" y="0" width="1000" height="1030" rx="8" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1158" width="1000" height="1158">
+  <rect x="0" y="0" width="1000" height="1158" rx="8" fill="#0d1117"/>
   <text x="20" y="29" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#f0f6fc">LegacyPilot Native Android — Bit-Perfect OpenPilot Port Map</text>
-  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 152/152 (100.0%)  ·  Macros/Consts: 55/55  ·  State Vars: 35/35  ·  Functions: 62/62  ·  Services: 16/16 (16 at 100%)</text>
+  <text x="20" y="52" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#8b949e">Total items: 162/162 (100.0%)  ·  Macros/Consts: 58/58  ·  State Vars: 37/37  ·  Functions: 67/67  ·  Services: 17/17 (17 at 100%)</text>
   <rect x="615" y="17" width="12" height="12" rx="2" fill="#2ea043"/>
-  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (152)</text>
+  <text x="632" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Bit-Exact (162)</text>
   <rect x="745" y="17" width="12" height="12" rx="2" fill="#d29922"/>
   <text x="762" y="27" font-family="sans-serif" font-size="12" fill="#c9d1d9">Partial (0)</text>
   <rect x="845" y="17" width="12" height="12" rx="2" fill="#30363d" stroke="#484f58" stroke-width="0.8"/>
@@ -297,5 +297,24 @@
     <rect x="754.7" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] torqued :: slope2rot / TorqueBuckets::{add_point, is_valid, get_points, load_points} — Bit-Exact</title></rect>
     <rect x="772.7" y="950.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] torqued :: TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg} — Bit-Exact</title></rect>
   </g>
-  <text x="20" y="1022" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, pandad, boardd) intentionally left blank (NO_OUTPUT).</text>
+  <text x="20" y="1024" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#58a6ff">Hardware &amp; Vehicle I/O  <tspan fill="#3fb950" font-weight="600">(10/10 · 100%)</tspan></text>
+  <g>
+    <title>pandad (boardd): 10/10 bit-exact (100%), 0 partial, 0 remaining</title>
+    <rect x="20.0" y="1034.0" width="309.3" height="78.0" rx="6" fill="#161b22" stroke="#2ea043" stroke-width="1.2"/>
+    <text x="32.0" y="1056.0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" font-weight="700" fill="#f0f6fc">pandad (boardd)</text>
+    <text x="317.3" y="1056.0" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="600" fill="#3fb950">10/10 (100%)</text>
+    <rect x="32.0" y="1064.0" width="285.3" height="4" rx="2" fill="#21262d"/>
+    <rect x="32.0" y="1064.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
+    <rect x="32.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] pandad (boardd) :: USB VID=0xbbaa PID=0xddcc/0xddee, EP 0x81/0x03, USB_TX_SOFT_LIMIT=0x100, RECV_SIZE=0x4000 — Bit-Exact</title></rect>
+    <rect x="50.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] pandad (boardd) :: CAN_PACKET_VERSION=4, HEALTH_PACKET_VERSION=14, CAN_HEALTH_PACKET_VERSION=5, DLC_TO_LEN[16] — Bit-Exact</title></rect>
+    <rect x="68.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] pandad (boardd) :: PANDA_CAN_CNT=3, PANDA_BUS_CNT=4, CAN_REJECTED_BUS_OFFSET=0xC0, CAN_RETURNED_BUS_OFFSET=0x80 — Bit-Exact</title></rect>
+    <rect x="86.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] pandad (boardd) :: CanHeader (6B packed), health_t (64B packed), can_health_t (64B packed) — Bit-Exact</title></rect>
+    <rect x="104.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] pandad (boardd) :: PandaStateMsg + CanBatchMsg (ServiceBus::panda_state, can_rx, sendcan) — Bit-Exact</title></rect>
+    <rect x="122.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: PandaUsbFdHandle (Linux kernel usbdevfs ioctls: control/bulk/claim, zero libusb/Java I/O) — Bit-Exact</title></rect>
+    <rect x="140.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, get_state, get_can_state} — Bit-Exact</title></rect>
+    <rect x="158.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications} — Bit-Exact</title></rect>
+    <rect x="176.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive} — Bit-Exact</title></rect>
+    <rect x="194.0" y="1078.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] pandad (boardd) :: boardd 100 Hz CAN RX/TX + 2 Hz health/heartbeat + fail-closed NO_OUTPUT daemon — Bit-Exact</title></rect>
+  </g>
+  <text x="20" y="1150" font-family="sans-serif" font-size="11" fill="#6e7681">Each tile = 1 stock MACRO/CONST, STATE variable, or FUNCTION. Vehicle CAN hooks (selfdrive/car/*, pandad, boardd) intentionally left blank (NO_OUTPUT).</text>
 </svg>

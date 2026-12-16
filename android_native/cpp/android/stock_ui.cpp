@@ -215,7 +215,8 @@ void StockUi::render_spinner(int fb_w, int fb_h, double time_sec) {
 // ---------------------------------------------------------------------------
 
 void StockUi::draw_sidebar(int fb_w, int fb_h, float s, const HudMetrics& hud,
-                           const DeviceStateMsg& device_state, bool onroad) {
+                           const DeviceStateMsg& device_state,
+                           const PandaStateMsg& panda_state, bool onroad) {
   (void)fb_w;
   (void)hud;
   const float sb_w = kSidebarWRef * s;
@@ -259,7 +260,13 @@ void StockUi::draw_sidebar(int fb_w, int fb_h, float s, const HudMetrics& hud,
     temp_col = kColWarning;
   }
   draw_metric(338.0f, "TEMP", temp_txt, temp_col);
-  draw_metric(496.0f, "NO", "PANDA", kColDanger);
+  if (!panda_state.connected || panda_state.panda_type == 0) {
+    draw_metric(496.0f, "NO", "PANDA", kColDanger);
+  } else if (panda_state.bootstub) {
+    draw_metric(496.0f, "PANDA", "BOOTSTUB", kColWarning);
+  } else {
+    draw_metric(496.0f, "VEHICLE", "ONLINE", kColGood);
+  }
   draw_metric(654.0f, "CONNECT", "OFFLINE", kColWarning);
 
   // Bottom button (60, 860, 180, 180)
@@ -651,7 +658,8 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
                             const LiveCalibrator::Snapshot& calib,
                             const ControlsStateMsg& controls,
                             const DeviceStateMsg& device_state,
-                            const ManagerStateMsg& manager_state) {
+                            const ManagerStateMsg& manager_state,
+                            const PandaStateMsg& panda_state) {
   canvas_.fill_rect({0, 0, static_cast<float>(fb_w), static_cast<float>(fb_h)}, kColBlack);
 
   // Stock settings.cc: 500px left sidebar rail, circular '×' close button
@@ -771,42 +779,53 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
     canvas_.fill_rounded_rect(btn_offroad, 50.0f * s, kColBluePrimary);
     canvas_.draw_text_in_rect(FontStyle::InterMedium, 35.0f * s, btn_offroad, "OPEN", kColWhite, TextAlign::Center);
   } else {
-    // Software tab + live Safety Model & Managed Threads (managerd) status table
+    // Software tab + live Panda, Safety Model & Managed Threads (managerd) status table
     char safety_v[128];
     std::snprintf(safety_v, sizeof(safety_v), "%s | %s | Health: %s",
                   controls.safety_mode_name.c_str(),
                   controls_state_name(controls.state),
                   controls.core_services_healthy ? "OK" : controls.fault_summary.c_str());
+    char panda_v[160];
+    if (panda_state.connected) {
+      std::snprintf(panda_v, sizeof(panda_v), "%s | %.2fV | IGN:%s | RX:%.0f/s (%llu)",
+                    panda_state.panda_type_str.c_str(),
+                    static_cast<double>(panda_state.voltage_mv) / 1000.0,
+                    (panda_state.ignition_line || panda_state.ignition_can) ? "ON" : "OFF",
+                    panda_state.rx_fps,
+                    static_cast<unsigned long long>(panda_state.total_rx_frames));
+    } else {
+      std::snprintf(panda_v, sizeof(panda_v), "Not Connected (Plug comma Panda USB)");
+    }
     const std::pair<const char*, const char*> rows[3] = {
         {"Branch", "native-android (NDK C++23, Zero Python)"},
-        {"Model", "supercombo.thneed (FP16 OpenCL Zero-Copy)"},
+        {"Panda", panda_v},
         {"Safety Model", safety_v},
     };
-    float y = panel.y + 34.0f * s;
+    float y = panel.y + 28.0f * s;
     for (int i = 0; i < 3; ++i) {
-      draw_label_row(y, 92.0f * s, rows[i].first, rows[i].second);
-      y += 96.0f * s;
+      draw_label_row(y, 82.0f * s, rows[i].first, rows[i].second);
+      y += 86.0f * s;
     }
 
-    // Live Managed Threads card (exact openpilot managerState visibility)
-    const UiRect pcard{inner_x, y + 18.0f * s, inner_w, panel.bottom() - (y + 52.0f * s)};
+    // Live Managed Threads card (exact openpilot managerState visibility — 13 threads)
+    const UiRect pcard{inner_x, y + 14.0f * s, inner_w, panel.bottom() - (y + 40.0f * s)};
     canvas_.fill_rounded_rect(pcard, 20.0f * s, UiColor::hex(0x1E1E1E),
                               1.5f * s, UiColor::rgba8(255, 255, 255, 35));
-    canvas_.draw_text(FontStyle::InterMedium, 34.0f * s, pcard.x + 30.0f * s, pcard.y + 40.0f * s,
+    canvas_.draw_text(FontStyle::InterMedium, 32.0f * s, pcard.x + 30.0f * s, pcard.y + 36.0f * s,
                       "Managed Driving Service Threads (managerd)", kColWhite, TextAlign::Left, true);
 
     const float col_w = (pcard.w - 60.0f * s) * 0.5f;
-    const float row_step = 66.0f * s;
-    for (size_t i = 0; i < manager_state.processes.size() && i < 12; ++i) {
+    const float row_step = 58.0f * s;
+    for (size_t i = 0; i < manager_state.processes.size() && i < 14; ++i) {
       const auto& p = manager_state.processes[i];
-      const int col = static_cast<int>(i / 6);
-      const int row = static_cast<int>(i % 6);
+      const int col = static_cast<int>(i / 7);
+      const int row = static_cast<int>(i % 7);
       const float rx = pcard.x + 30.0f * s + col * col_w;
-      const float ry = pcard.y + 92.0f * s + row * row_step;
+      const float ry = pcard.y + 84.0f * s + row * row_step;
 
       const UiColor dot_col = p.running ? kColToggleOn : (p.should_be_running ? kColDanger : UiColor::hex(0x666666));
-      canvas_.fill_circle(rx + 12.0f * s, ry, 10.0f * s, dot_col);
-      canvas_.draw_text(FontStyle::InterMedium, 30.0f * s, rx + 36.0f * s, ry,
+      canvas_.fill_circle(rx + 12.0f * s, ry, 9.0f * s, dot_col);
+      canvas_.draw_text(FontStyle::InterMedium, 28.0f * s, rx + 34.0f * s, ry,
                         p.name, kColWhite, TextAlign::Left, true);
 
       char stat[64];
@@ -815,7 +834,7 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
       } else {
         std::snprintf(stat, sizeof(stat), "STOPPED (rst:%u)", p.restarts);
       }
-      canvas_.draw_text(FontStyle::Mono, 24.0f * s, rx + col_w - 28.0f * s, ry,
+      canvas_.draw_text(FontStyle::Mono, 22.0f * s, rx + col_w - 28.0f * s, ry,
                         stat, p.running ? UiColor::hex(0x80D8A6) : UiColor::hex(0x999999),
                         TextAlign::Right, true);
     }
@@ -1067,7 +1086,8 @@ void StockUi::render_overlay(int fb_w, int fb_h,
                              const ControlsStateMsg& controls,
                              const DeviceStateMsg& device_state,
                              const RadarStateMsg& radar_state,
-                             const ManagerStateMsg& manager_state) {
+                             const ManagerStateMsg& manager_state,
+                             const PandaStateMsg& panda_state) {
   last_fb_w_ = fb_w;
   last_fb_h_ = fb_h;
   last_time_sec_ = time_sec;
@@ -1083,16 +1103,16 @@ void StockUi::render_overlay(int fb_w, int fb_h,
       const UiRect cam_rect = get_onroad_camera_rect(fb_w, fb_h);
       draw_onroad_hud(cam_rect, s, time_sec, model_out, st, hud, calib_snap, controls, radar_state);
       if (sidebar_visible_) {
-        draw_sidebar(fb_w, fb_h, s, hud, device_state, true);
+        draw_sidebar(fb_w, fb_h, s, hud, device_state, panda_state, true);
       }
       break;
     }
     case UiScreen::HomeOffroad:
       draw_offroad_home(fb_w, fb_h, s, hud, calib_snap);
-      draw_sidebar(fb_w, fb_h, s, hud, device_state, false);
+      draw_sidebar(fb_w, fb_h, s, hud, device_state, panda_state, false);
       break;
     case UiScreen::Settings:
-      draw_settings(fb_w, fb_h, s, hud, calib_snap, controls, device_state, manager_state);
+      draw_settings(fb_w, fb_h, s, hud, calib_snap, controls, device_state, manager_state, panda_state);
       break;
     case UiScreen::IntrinsicCalib:
       draw_intrinsic_calib_page(fb_w, fb_h, s, st, intr_state);

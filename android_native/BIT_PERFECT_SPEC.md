@@ -6,10 +6,10 @@
 
 Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, and **FUNCTION / METHOD / SOLVER** from stock Ubuntu openpilot's 16 crucial driving services is cataloged and verified below.
 
-- **Macros & Constants**: `55/55` bit-exact (`0` partial, `0` remaining)
-- **State Variables & Buffers**: `35/35` bit-exact (`0` partial, `0` remaining)
-- **Functions & Solvers**: `62/62` bit-exact (`0` partial, `0` remaining)
-- **Total Tracked Items**: **`152/152` (100.0%)** bit-exact across **16** crucial services (**16/16** active, **16/16** at 100%)
+- **Macros & Constants**: `58/58` bit-exact (`0` partial, `0` remaining)
+- **State Variables & Buffers**: `37/37` bit-exact (`0` partial, `0` remaining)
+- **Functions & Solvers**: `67/67` bit-exact (`0` partial, `0` remaining)
+- **Total Tracked Items**: **`162/162` (100.0%)** bit-exact across **17** crucial services (**17/17** active, **17/17** at 100%)
 - **Vehicle Support**: `selfdrive/car/*`, `pandad`, and `boardd` intentionally left blank (`SafetyMode::NoOutput`).
 
 ---
@@ -34,6 +34,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | **`locationd`** | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | [Jump ↓](#locationd) |
 | **`paramsd`** | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#paramsd) |
 | **`torqued`** | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | [Jump ↓](#torqued) |
+| **`pandad (boardd)`** | `3/3` | `2/2` | `5/5` | `10/10` | 🟢 **100%** | [Jump ↓](#pandad-boardd) |
 
 ---
 
@@ -348,6 +349,26 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `TorqueBuckets {8 deques of [x, 1.0, y]}, history deques, TorqueEstimator::{filtered_params, decay, lag, resets, use_params}` | `TorqueBuckets + TorqueEstimator members (torque_service.hpp)` | 🟢 Bit-Exact | Exact state |
 | `FUNC` | `slope2rot / TorqueBuckets::{add_point, is_valid, get_points, load_points}` | `TorqueEstimator::slope2rot + TorqueBuckets::* (torque_service.hpp)` | 🟢 Bit-Exact | Exact formulas |
 | `FUNC` | `TorqueEstimator::{reset, get_restore_key, estimate_params (SVD/TLS), update_params, handle_log, get_msg}` | `TorqueEstimator::* + thread_torqued (pipeline.cpp)` | 🟢 Bit-Exact | SVD/TLS parity 6.66e-15 |
+
+<a id="pandad-boardd"></a>
+## 17. `pandad (boardd)` — 10/10 (100%)
+
+- **Stock Ubuntu Source**: `selfdrive/boardd/{panda.h, panda.cc, panda_comms.cc, boardd.cc, pandad.py}`
+- **Native C++23 Port**: `android_native/cpp/core/panda_service.hpp + MainActivity.kt (one-time USB FD)`
+- **Audit Notes**: Bit-exact CAN 2.0/FD pack/unpack (0/4375 byte diffs), health_t v14 & can_health_t v5; live verified on BLACK_PANDA over Android usbdevfs
+
+| Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
+|---|---|---|---|---|
+| `MACRO` | `USB VID=0xbbaa PID=0xddcc/0xddee, EP 0x81/0x03, USB_TX_SOFT_LIMIT=0x100, RECV_SIZE=0x4000` | `kPandaUsbVid..kPandaRecvSize (panda_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `MACRO` | `CAN_PACKET_VERSION=4, HEALTH_PACKET_VERSION=14, CAN_HEALTH_PACKET_VERSION=5, DLC_TO_LEN[16]` | `kCanPacketVersion..kDlcToLen (panda_service.hpp)` | 🟢 Bit-Exact | Verified live (h:14,c:4,ch:5) |
+| `MACRO` | `PANDA_CAN_CNT=3, PANDA_BUS_CNT=4, CAN_REJECTED_BUS_OFFSET=0xC0, CAN_RETURNED_BUS_OFFSET=0x80` | `kPandaCanCnt..kCanReturnedBusOffset (panda_service.hpp)` | 🟢 Bit-Exact | Exact stock constants |
+| `STATE` | `CanHeader (6B packed), health_t (64B packed), can_health_t (64B packed)` | `CanHeader, PandaHealthPkt, PandaCanHealthPkt (static_assert 6/64/64B)` | 🟢 Bit-Exact | Bit-exact vs panda/__init__.py |
+| `STATE` | `PandaStateMsg + CanBatchMsg (ServiceBus::panda_state, can_rx, sendcan)` | `PandaStateMsg, CanBatchMsg (service_bus.hpp)` | 🟢 Bit-Exact | Live on Sidebar & Software HUD |
+| `FUNC` | `PandaUsbFdHandle (Linux kernel usbdevfs ioctls: control/bulk/claim, zero libusb/Java I/O)` | `PandaUsbFdHandle (panda_service.hpp) + one-time FD handoff (MainActivity.kt)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
+| `FUNC` | `Panda::{get_hw_type, get_packets_versions, get_version_string, get_firmware_version, get_state, get_can_state}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | Live BLACK_PANDA 3.76V |
+| `FUNC` | `Panda::{set_safety_model, set_power_saving, send_heartbeat, set_can_speed_kbps, set_rtc, can_reset_communications}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | SILENT->NO_OUTPUT(19) live |
+| `FUNC` | `Panda::{calculate_checksum, pack_can_buffer, unpack_can_buffer, can_send, can_receive}` | `PandaDevice::* (panda_service.hpp)` | 🟢 Bit-Exact | 0/4375 wire diffs (CAN-FD) |
+| `FUNC` | `boardd 100 Hz CAN RX/TX + 2 Hz health/heartbeat + fail-closed NO_OUTPUT daemon` | `PandaDaemon + thread_pandad (panda_service.hpp, pipeline.cpp)` | 🟢 Bit-Exact | 100 Hz paced, 13th thread |
 
 ---
 

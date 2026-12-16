@@ -330,6 +330,80 @@ struct LiveTorqueParametersMsg {
   bool valid = false;
 };
 
+struct PandaCanBusHealth {
+  bool bus_off = false;
+  uint32_t bus_off_cnt = 0;
+  bool error_warning = false;
+  bool error_passive = false;
+  uint8_t last_error = 0;
+  uint8_t receive_error_cnt = 0;
+  uint8_t transmit_error_cnt = 0;
+  uint32_t total_error_cnt = 0;
+  uint32_t total_tx_cnt = 0;
+  uint32_t total_rx_cnt = 0;
+  uint32_t total_fwd_cnt = 0;
+  uint16_t can_speed = 0;
+  uint16_t can_data_speed = 0;
+  bool canfd_enabled = false;
+};
+
+struct PandaStateMsg {
+  bool connected = false;
+  bool comms_healthy = false;
+  bool bootstub = false;
+  uint8_t panda_type = 0;  // PandaType enum
+  std::string panda_type_str = "UNKNOWN";
+  std::string serial;
+  std::string fw_version;
+  uint8_t health_pkt_ver = 0;
+  uint8_t can_pkt_ver = 0;
+  uint8_t can_health_pkt_ver = 0;
+  uint32_t uptime = 0;
+  uint32_t voltage_mv = 0;
+  uint32_t current_ma = 0;
+  uint32_t safety_tx_blocked = 0;
+  uint32_t safety_rx_invalid = 0;
+  uint32_t tx_buffer_overflow = 0;
+  uint32_t rx_buffer_overflow = 0;
+  uint32_t faults_mask = 0;
+  bool ignition_line = false;
+  bool ignition_can = false;
+  bool controls_allowed = false;
+  uint8_t harness_status = 0;
+  uint8_t safety_model = 0;
+  uint16_t safety_param = 0;
+  uint8_t fault_status = 0;
+  bool power_save_enabled = false;
+  bool heartbeat_lost = false;
+  uint16_t alternative_experience = 0;
+  float interrupt_load = 0.0f;
+  uint8_t fan_power = 0;
+  uint16_t fan_speed_rpm = 0;
+  bool safety_rx_checks_invalid = false;
+  float sbu1_voltage_v = 0.0f;
+  float sbu2_voltage_v = 0.0f;
+  uint64_t total_rx_frames = 0;
+  uint64_t total_tx_frames = 0;
+  uint32_t checksum_errors = 0;
+  double rx_fps = 0.0;
+  std::array<PandaCanBusHealth, 3> can_health{};
+  bool valid = false;
+};
+
+struct CanFrameMsg {
+  uint32_t address = 0;
+  uint32_t bus_time = 0;
+  uint32_t src = 0;
+  uint8_t len = 0;
+  std::array<uint8_t, 64> dat{};
+};
+
+struct CanBatchMsg {
+  int64_t mono_time_ns = 0;
+  std::vector<CanFrameMsg> frames;
+  bool valid = true;
+};
+
 struct ManagerStateMsg {
   std::vector<ManagedProcessStatus> processes;
   bool all_critical_running = true;
@@ -431,6 +505,9 @@ struct ServiceBus {
   TopicChannel<LiveLocationKalmanMsg> live_location_kalman;
   TopicChannel<LiveParametersMsg> live_parameters;
   TopicChannel<LiveTorqueParametersMsg> live_torque_parameters;
+  TopicChannel<PandaStateMsg> panda_state;
+  TopicChannel<CanBatchMsg> can_rx;
+  TopicChannel<CanBatchMsg> sendcan;
   TopicChannel<ManagerStateMsg> manager_state;
 
   void wake_all() {
@@ -449,6 +526,9 @@ struct ServiceBus {
     live_location_kalman.wake_all();
     live_parameters.wake_all();
     live_torque_parameters.wake_all();
+    panda_state.wake_all();
+    can_rx.wake_all();
+    sendcan.wake_all();
     manager_state.wake_all();
   }
 };

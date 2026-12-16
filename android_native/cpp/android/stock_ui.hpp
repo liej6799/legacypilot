@@ -118,7 +118,8 @@ class StockUi {
                       const ControlsStateMsg& controls,
                       const DeviceStateMsg& device_state,
                       const RadarStateMsg& radar_state,
-                      const ManagerStateMsg& manager_state);
+                      const ManagerStateMsg& manager_state,
+                      const PandaStateMsg& panda_state);
 
   UiScreen screen() const noexcept { return screen_; }
   bool needs_camera_render() const noexcept { return screen_ == UiScreen::HomeOnroad; }
@@ -132,7 +133,8 @@ class StockUi {
   void trigger_alert(const std::string& title, const std::string& sub, UiColor bg, double duration_sec);
 
   void draw_sidebar(int fb_w, int fb_h, float s, const HudMetrics& hud,
-                    const DeviceStateMsg& device_state, bool onroad);
+                    const DeviceStateMsg& device_state,
+                    const PandaStateMsg& panda_state, bool onroad);
   void draw_onroad_hud(const UiRect& cam_rect, float s, double time_sec,
                        const ParsedDrivingOutput& model_out, const ScreenTransform& st,
                        const HudMetrics& hud, const LiveCalibrator::Snapshot& calib,
@@ -144,7 +146,8 @@ class StockUi {
                      const LiveCalibrator::Snapshot& calib,
                      const ControlsStateMsg& controls,
                      const DeviceStateMsg& device_state,
-                     const ManagerStateMsg& manager_state);
+                     const ManagerStateMsg& manager_state,
+                     const PandaStateMsg& panda_state);
   void draw_camera_tab(const UiRect& panel, float s);
   void draw_intrinsic_calib_page(int fb_w, int fb_h, float s,
                                  const ScreenTransform& st,

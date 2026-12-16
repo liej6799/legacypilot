@@ -39,6 +39,11 @@ NativePipeline::NativePipeline(AAssetManager* asset_mgr, std::string cache_dir)
 
 NativePipeline::~NativePipeline() {
   stop();
+  std::lock_guard lk(panda_usb_mtx_);
+  if (panda_usb_fd_ >= 0) {
+    ::close(panda_usb_fd_);
+    panda_usb_fd_ = -1;
+  }
 }
 
 void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int height) {
@@ -74,9 +79,10 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   init_dev.started = true;
   bus_.device_state.publish(init_dev);
 
-  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 12 driving threads!
+  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 13 driving threads!
   manager_ = std::make_unique<ProcessManager>(bus_, 500);
   manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
+  manager_->register_thread("pandad",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_pandad(c); },       4.0);
   manager_->register_thread("sensord",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_sensord(c); },      4.0);
   manager_->register_thread("camerad",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_camerad(c); },      5.0);
   manager_->register_thread("modeld",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_modeld(c); },       8.0);
@@ -92,7 +98,7 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   }, 6.0);
 
   manager_->start();
-  LP_PIPE_LOGI("ProcessManager started 12 managed openpilot service threads");
+  LP_PIPE_LOGI("ProcessManager started 13 managed openpilot service threads");
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
@@ -123,10 +129,49 @@ void NativePipeline::on_touch(int action, float x, float y) {
   frame_hub_.wake_all();
 }
 
+void NativePipeline::on_panda_usb_attached(int fd, std::string serial, uint16_t vid, uint16_t pid) {
+  if (fd < 0) return;
+  const int dup_fd = ::dup(fd);
+  if (dup_fd < 0) {
+    LP_PIPE_LOGE("LP_PANDA dup(fd=%d) failed", fd);
+    return;
+  }
+  {
+    std::lock_guard lk(panda_usb_mtx_);
+    if (panda_usb_fd_ >= 0) {
+      ::close(panda_usb_fd_);
+    }
+    panda_usb_fd_ = dup_fd;
+    panda_usb_serial_ = std::move(serial);
+    panda_usb_vid_ = vid;
+    panda_usb_pid_ = pid;
+    ++panda_usb_gen_;
+  }
+  panda_usb_cv_.notify_all();
+  LP_PIPE_LOGI("LP_PANDA USB FD attached: dup_fd=%d vid=0x%04x pid=0x%04x", dup_fd, vid, pid);
+}
+
+void NativePipeline::on_panda_usb_detached() {
+  {
+    std::lock_guard lk(panda_usb_mtx_);
+    if (panda_usb_fd_ >= 0) {
+      ::close(panda_usb_fd_);
+      panda_usb_fd_ = -1;
+    }
+    panda_usb_serial_.clear();
+    panda_usb_vid_ = 0;
+    panda_usb_pid_ = 0;
+    ++panda_usb_gen_;
+  }
+  panda_usb_cv_.notify_all();
+  LP_PIPE_LOGI("LP_PANDA USB detached");
+}
+
 void NativePipeline::stop() {
   if (manager_) {
     frame_hub_.wake_all();
     touch_cv_.notify_all();
+    panda_usb_cv_.notify_all();
     bus_.wake_all();
     manager_->stop_all();
     manager_.reset();
@@ -197,6 +242,159 @@ void NativePipeline::thread_thermald(ThreadContext& ctx) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 1B: pandad (100 Hz CAN RX + 2 Hz health/heartbeat, AlwaysRun)
+// Ports selfdrive/boardd/{boardd.cc, panda.cc, panda_comms.cc, pandad.py}
+// Direct Linux usbdevfs ioctl transport over Android UsbManager one-time FD!
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_pandad(ThreadContext& ctx) {
+  std::unique_ptr<PandaDaemon> daemon;
+  uint64_t active_gen = 0;
+  uint64_t last_sendcan_seq = 0;
+  int64_t last_state_ns = 0;
+  int64_t last_log_ns = 0;
+
+  auto publish_disconnected = [&]() {
+    PandaStateMsg ps{};
+    ps.connected = false;
+    ps.valid = false;
+    bus_.panda_state.publish(ps);
+    CarStateMsg cs{};
+    bus_.car_state.latest(cs);
+    if (cs.panda_connected || cs.can_valid) {
+      cs.panda_connected = false;
+      cs.can_valid = false;
+      bus_.car_state.publish(cs);
+    }
+  };
+
+  while (ctx.running()) {
+    int new_fd = -1;
+    std::string new_serial;
+    uint16_t new_pid = 0;
+    uint64_t cur_gen = 0;
+    {
+      std::lock_guard lk(panda_usb_mtx_);
+      cur_gen = panda_usb_gen_;
+      if (cur_gen != active_gen) {
+        new_fd = panda_usb_fd_;
+        new_serial = panda_usb_serial_;
+        new_pid = panda_usb_pid_;
+      }
+    }
+
+    if (cur_gen != active_gen) {
+      active_gen = cur_gen;
+      daemon.reset();
+      if (new_fd >= 0) {
+        auto handle = std::make_unique<PandaUsbFdHandle>(new_fd, new_serial, /*take_dup=*/true);
+        const bool is_bootstub = (new_pid == kPandaUsbPidBootstub);
+        auto dev = std::make_unique<PandaDevice>(std::move(handle), 0U, is_bootstub);
+        if (dev->connected()) {
+          const auto& pv = dev->packet_versions();
+          char sig_hex[17] = {0};
+          const auto& sig = dev->fw_signature();
+          for (size_t i = 0; i < std::min<size_t>(sig.size(), 8); ++i) {
+            std::snprintf(&sig_hex[i * 2], 3, "%02x", sig[i]);
+          }
+          LP_PIPE_LOGI("LP_PANDA connected: type=%s(%u) serial=%s fw=\"%s\" pkt_ver=(h:%u,c:%u,ch:%u) sig=%s bootstub=%d",
+                       panda_type_name(dev->hw_type()),
+                       static_cast<unsigned>(dev->hw_type()),
+                       dev->hw_serial().c_str(),
+                       dev->fw_version_str().c_str(),
+                       pv.health_version, pv.can_version, pv.can_health_version,
+                       sig_hex, is_bootstub ? 1 : 0);
+          daemon = std::make_unique<PandaDaemon>(std::move(dev));
+          last_state_ns = 0;
+        } else {
+          LP_PIPE_LOGE("LP_PANDA failed to open usbdevfs handle for fd=%d", new_fd);
+          publish_disconnected();
+        }
+      } else {
+        publish_disconnected();
+      }
+    }
+
+    if (!daemon || !daemon->connected()) {
+      if (daemon) {
+        LP_PIPE_LOGW("LP_PANDA connection lost; resetting daemon");
+        daemon.reset();
+      }
+      const int64_t now_ns = monotonic_time_ns();
+      if (now_ns - last_state_ns >= 500'000'000LL) {
+        publish_disconnected();
+        last_state_ns = now_ns;
+      }
+      ctx.heartbeat();
+      std::unique_lock lk(panda_usb_mtx_);
+      panda_usb_cv_.wait_for(lk, std::chrono::milliseconds(100), [&] {
+        return !ctx.running() || panda_usb_gen_ != active_gen;
+      });
+      continue;
+    }
+
+    // 1) 100 Hz CAN RX polling (exact stock boardd.cc::can_recv_thread RateKeeper @ 100 Hz;
+    //    Panda EP 0x81 returns 0-byte ZLP immediately when idle, so pace the loop to 10 ms!)
+    const auto t_tick0 = std::chrono::steady_clock::now();
+    CanBatchMsg rx_batch{};
+    const bool rx_ok = daemon->poll_can_rx(rx_batch);
+    if (!rx_batch.frames.empty() || !rx_ok) {
+      bus_.can_rx.publish(rx_batch);
+    }
+
+    // 2) Drain outbound sendcan (fail-closed allow_tx=false while blank vehicle NO_OUTPUT)
+    CanBatchMsg tx_batch{};
+    uint64_t sc_seq = 0;
+    if (bus_.sendcan.latest(tx_batch, &sc_seq) && sc_seq > last_sendcan_seq) {
+      last_sendcan_seq = sc_seq;
+      daemon->send_can_batch(tx_batch, /*allow_tx=*/false);
+    }
+
+    // 3) 2 Hz Panda health + CAN health + heartbeat + NO_OUTPUT enforcement
+    const int64_t now_ns = monotonic_time_ns();
+    if (now_ns - last_state_ns >= 500'000'000LL) {
+      ControlsStateMsg ctrl{};
+      bus_.controls_state.latest(ctrl);
+      const PandaStateMsg ps = daemon->poll_state_2hz(ctrl.enabled, /*force_no_output=*/true);
+      bus_.panda_state.publish(ps);
+
+      CarStateMsg cs{};
+      bus_.car_state.latest(cs);
+      if (cs.panda_connected != ps.connected || cs.can_valid != ps.valid) {
+        cs.panda_connected = ps.connected;
+        cs.can_valid = ps.valid;
+        bus_.car_state.publish(cs);
+      }
+
+      if (now_ns - last_log_ns >= 2'000'000'000LL) {
+        LP_PIPE_LOGI("LP_PANDA health: type=%s V=%umV I=%umA ign=(line:%d,can:%d) safety=%u pwr_save=%d hb_lost=%d up=%us rx=%.1f/s(tot:%llu) err=%u",
+                     ps.panda_type_str.c_str(),
+                     ps.voltage_mv, ps.current_ma,
+                     ps.ignition_line ? 1 : 0, ps.ignition_can ? 1 : 0,
+                     static_cast<unsigned>(ps.safety_model),
+                     ps.power_save_enabled ? 1 : 0,
+                     ps.heartbeat_lost ? 1 : 0,
+                     ps.uptime,
+                     ps.rx_fps,
+                     static_cast<unsigned long long>(ps.total_rx_frames),
+                     ps.checksum_errors);
+        last_log_ns = now_ns;
+      }
+      last_state_ns = now_ns;
+    }
+
+    ctx.heartbeat();
+    const auto elapsed = std::chrono::steady_clock::now() - t_tick0;
+    constexpr auto kCanPeriod = std::chrono::milliseconds(10);  // 100 Hz
+    if (elapsed < kCanPeriod) {
+      std::this_thread::sleep_for(kCanPeriod - elapsed);
+    }
+  }
+
+  daemon.reset();
+  publish_disconnected();
 }
 
 // ---------------------------------------------------------------------------
@@ -975,6 +1173,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     RadarStateMsg rs{};
     ManagerStateMsg mgr{};
     RoadCameraStateMsg cstat{};
+    PandaStateMsg ps{};
     bus_.model_v2.latest(md);
     bus_.live_calibration.latest(cal);
     bus_.controls_state.latest(ctrl);
@@ -982,6 +1181,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     bus_.radar_state.latest(rs);
     bus_.manager_state.latest(mgr);
     bus_.road_camera_state.latest(cstat);
+    bus_.panda_state.latest(ps);
 
     HudMetrics hud{};
     hud.fps = bus_.model_v2.measured_hz();
@@ -1059,7 +1259,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
                                     static_cast<int>(icam_r.w), static_cast<int>(icam_r.h), ist);
       }
       ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, ist, hud,
-                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr, ps);
       renderer.swap_buffers();
       if (pending_touch_down_ns > 0) {
         LP_PIPE_LOGI("Touch-to-swap latency (IntrCalib): %.2f ms",
@@ -1080,7 +1280,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
       renderer.clear_screen();
       const ScreenTransform dummy_st{};
       ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, dummy_st, hud,
-                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr, ps);
       renderer.swap_buffers();
       if (pending_touch_down_ns > 0) {
         LP_PIPE_LOGI("Touch-to-swap latency (UI): %.2f ms",
@@ -1137,7 +1337,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
       ui_st.sx_bias += cam_rect.x;
       ui_st.sy_bias += cam_rect.y;
       ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, ui_st, hud,
-                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr, ps);
       renderer.swap_buffers();
       const auto t_gl1 = std::chrono::steady_clock::now();
       const double gl_ms = std::chrono::duration<double, std::milli>(t_gl1 - t_gl0).count();
