@@ -1,0 +1,12 @@
+# Android Gradle / NDK CMake build artifacts
+app/.gradle/
+app/build/
+app/app/.cxx/
+app/app/build/
+app/local.properties
+*.apk
+*.aab
+*.so
+*.o
+__pycache__/
+*.pyc

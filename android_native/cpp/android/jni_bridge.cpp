@@ -1,0 +1,77 @@
+#include <android/asset_manager_jni.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+
+#include <memory>
+#include <string>
+
+#include "pipeline.hpp"
+
+// Ultra-thin one-time lifecycle JNI bridge.
+// ZERO per-frame JNI calls: Java only requests CAMERA permission once and hands over Surface + AssetManager.
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeCreate(
+    JNIEnv* env, jobject /*thiz*/, jobject j_asset_mgr, jstring j_cache_dir) {
+  AAssetManager* asset_mgr = AAssetManager_fromJava(env, j_asset_mgr);
+  std::string cache_dir;
+  if (j_cache_dir) {
+    const char* chars = env->GetStringUTFChars(j_cache_dir, nullptr);
+    if (chars) {
+      cache_dir = chars;
+      env->ReleaseStringUTFChars(j_cache_dir, chars);
+    }
+  }
+  auto* pipe = new lp::NativePipeline(asset_mgr, std::move(cache_dir));
+  return reinterpret_cast<jlong>(pipe);
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnSurfaceReady(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobject j_surface, jint width, jint height) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (!pipe || !j_surface) return;
+  ANativeWindow* win = ANativeWindow_fromSurface(env, j_surface);
+  if (win) {
+    pipe->on_surface_ready(win, static_cast<int>(width), static_cast<int>(height));
+    ANativeWindow_release(win);  // pipeline holds its own reference
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnSurfaceChanged(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jint width, jint height) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) {
+    pipe->on_surface_changed(static_cast<int>(width), static_cast<int>(height));
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnSurfaceDestroyed(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) {
+    pipe->on_surface_destroyed();
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeOnTouch(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jint action, jfloat x, jfloat y) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) {
+    pipe->on_touch(static_cast<int>(action), static_cast<float>(x), static_cast<float>(y));
+  }
+}
+
+JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeDestroy(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  delete pipe;
+}
+
+}  // extern "C"
