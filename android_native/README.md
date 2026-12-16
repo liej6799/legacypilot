@@ -2,28 +2,13 @@
 
 Pure native Android NDK **C++23** implementation of stock openpilot (`legacy_modeld` `supercombo` + road camera + lane-line/road-edge/path UI + managed driving services + fail-closed safety model) branched from Feb 28, 2024 (`4042aa6`, prior to LXC support).
 
-## Port Progress vs. Stock Ubuntu OpenPilot
+## Status
 
-See [`PORT_PROGRESS.md`](PORT_PROGRESS.md) for full parity numbers & device benchmarks.
+[![services active](docs/badge-services.svg)](PORT_PROGRESS.md#service-by-service-audit) [![functions ported](docs/badge-functions.svg)](PORT_PROGRESS.md#function-level-port-checklist) [![parity tests](docs/badge-parity.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests) [![POCO X6 5G](docs/badge-perf.svg)](PORT_PROGRESS.md#verified-benchmarks--parity-tests)
 
-| Service / Library | Stock Source | Native C++23 Port | Parity / Progress | Remaining to 100% Bit-Exact |
-|---|---|---|---:|---|
-| **`camerad`** | `selfdrive/camerad` | `cpp/android/camera_ndk.cpp` | **100%** | NDK Camera2 zero-copy AHB (`drop=0`, 20–30 Hz) |
-| **`modeld`** | `selfdrive/hybrid_modeld/models/driving.cc` | `cpp/core/thneed_runner.cpp`, `model_output.hpp` | **85%** | Unpack `velocity[33]`, `acceleration[33]`, `orientation[33]`, `orientationRate[33]`, `meta.desireState[8]`, `leadsV3` stds & `lead1` |
-| **`ui`** | `selfdrive/ui/qt/*` | `cpp/android/stock_ui.cpp`, `gl_renderer.cpp` | **95%** | Stock GLES 3.2 UI + HarfBuzz GPOS `Inter` fonts + `< 3 ms` touch latency |
-| **`calibrationd`** | `selfdrive/locationd/calibrationd.py` | `cpp/core/live_calibration.hpp` | **100%** | Bit-exact verified (`4.2e-17 rad`) + 9×6 board intrinsics (`RMSE=0.63 px`) |
-| **`radard`** | `selfdrive/controls/radard.py` | `cpp/core/radar_service.hpp` | **100%** | Bit-exact verified (`1.4e-13`); wire `leadsV3` stds & `lead1` from `modeld` |
-| **`desire_helper`** | `selfdrive/controls/lib/desire_helper.py` | `cpp/core/planner_service.hpp` | **100%** | Bit-exact verified (`3.3e-16`); wire `meta.desireState` from `modeld` |
-| **`plannerd` (MPC)** | `selfdrive/controls/plannerd.py`, `lat_mpc.py`, `long_mpc.py` | `cpp/core/planner_service.hpp` | **35%** | Helpers bit-exact (`9.1e-14`); port real ACADOS SQP_RTI + HPIPM + BLASFEO C solvers (`LateralMpc` N=32, `LongitudinalMpc` N=12) + `publish_ui_plan` |
-| **`controlsd`** | `selfdrive/controls/controlsd.py`, `events.py`, `lib/*` | `cpp/core/controls_service.hpp` | **45%** | 5-state machine & 14-fault fail-closed checks verified; port `AlertManager`, `VehicleModel`, `PIDController`, `LongControl`, `LatControl*`, `drive_helpers` |
-| **`safety_model`** | `panda/board/safety.h` | `cpp/core/safety_model.hpp` | **95%** | Generic limits, pedals & 2 s heartbeat verified (vehicle CAN hooks blank `NO_OUTPUT`); add `steer_angle_cmd_checks` & `update_sample()` |
-| **`thermald`** | `selfdrive/thermald/thermald.py`, `power_monitoring.py` | `cpp/core/thermal_service.hpp` | **70%** | Thermal hysteresis bit-exact (`5.4e-13 °C`); port `PowerMonitoring` |
-| **`managerd`** | `selfdrive/manager/manager.py`, `process.py` | `cpp/core/process_manager.hpp` | **90%** | 9 supervised threads, policies, watchdog & crash auto-restart verified |
-| **`sensord`** | `system/sensord` | `cpp/android/sensor_ndk.cpp` | **85%** | NDK `ASensorManager` gyro + accel (~90–100 Hz); add mag/bias alignment for `locationd` |
-| **`locationd`** | `selfdrive/locationd/locationd.cc` + `live_kf` | *Not yet ported* | **0%** | Port stock C++/Eigen Rednose `LiveKalman` EKF (`liveLocationKalman`) |
-| **`paramsd`** | `selfdrive/locationd/paramsd.py` + `car_kf` | *Not yet ported* | **0%** | Port Rednose `CarKalman` C++/Eigen EKF (`liveParameters`) |
-| **`torqued`** | `selfdrive/locationd/torqued.py` | *Not yet ported* | **0%** | Port `TorqueBuckets` + SVD/TLS estimator (`liveTorqueParameters`) |
-| **Vehicle / CAN** | `selfdrive/car/*`, `pandad`, `boardd` | `BlankNoOutputHooks` | **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) until core stack is 100% |
+[![LegacyPilot Native Android Progress Map](docs/progress.svg)](PORT_PROGRESS.md)
+
+<sub>* **Core driving functions**: **90/153 (58.8%)** bit-exact ported, **4** partial/simplified, **59** remaining across **15** stock Ubuntu openpilot driving services (**12/15** active on device, **4** at 100%). Full function-by-function checklist: [`PORT_PROGRESS.md`](PORT_PROGRESS.md). Regenerate SVG & tables via `python3 android_native/tools/generate_progress_map.py`.</sub>
 
 ## Design Principles
 
