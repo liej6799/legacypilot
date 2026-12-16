@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 
+#include "alert_manager.hpp"
 #include "safety_model.hpp"
 #include "service_bus.hpp"
 
@@ -72,11 +73,14 @@ class ControlsManager {
   static constexpr double kMinCoreFreqHz = 14.0;   // 0.7 * 20 Hz
   static constexpr double kMinFreeSpacePct = 7.0;  // stock controlsd.py:373
   static constexpr double kMaxMemoryPct = 90.0;    // stock controlsd.py:375
+  static constexpr double kLdwMinSpeed = 31.0 * 0.44704;  // stock LDW_MIN_SPEED = 31 mph
+  static constexpr double kLaneDepartureThreshold = 0.1;  // stock LANE_DEPARTURE_THRESHOLD
 
   ControlsManager() { reset(); }
 
   void reset() noexcept {
     safety_.reset();  // Defaults to SafetyMode::NoOutput (Blank Vehicle)
+    alert_mgr_.reset();
     state_ = ControlsState::Disabled;
     soft_disable_timer_ = 0;
     frame_ = 0;
@@ -96,6 +100,7 @@ class ControlsManager {
 
   SafetyModel& safety() noexcept { return safety_; }
   const SafetyModel& safety() const noexcept { return safety_; }
+  AlertManager& alert_manager() noexcept { return alert_mgr_; }
   ControlsState state() const noexcept { return state_; }
   int soft_disable_timer_ticks() const noexcept { return soft_disable_timer_; }
 
@@ -427,6 +432,7 @@ class ControlsManager {
   }
 
   SafetyModel safety_{};
+  AlertManager alert_mgr_{};
   ControlsState state_ = ControlsState::Disabled;
   int soft_disable_timer_ = 0;
   uint64_t frame_ = 0;

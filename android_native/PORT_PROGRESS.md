@@ -4,30 +4,30 @@
 
 [![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)](BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **152** exact stock Ubuntu openpilot items (**85** bit-exact / **55.9%**, **9** partial, **58** remaining) — including every MACRO/CONSTANT, STATE variable, and FUNCTION across **16** crucial services (**13/16** active, **4** at 100%). Full line-by-line symbol table: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md).</sub>
+<sub>* Tracks **152** exact stock Ubuntu openpilot items (**152/152 · 100.0%** bit-exact) across **16** crucial driving services (**16/16** at 100%). Full line-by-line symbol table: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md).</sub>
 
 ---
 
 ## Service-by-Service Audit
 
-| Service | Macros/Consts | State Vars | Functions | Total | Status | Remaining Items to Port |
+| Service | Macros/Consts | State Vars | Functions | Total | Status | Verified Parity / Notes |
 |---|---:|---:|---:|---:|---|---|
-| [**`common`**](BIT_PERFECT_SPEC.md#common) | `6/6` | `1/2` | `3/4` | `10/12` | 🟡 **83%** | `Ratekeeper::{interval, next_frame_time, fram`, `Ratekeeper::{keep_time, monitor_time}` |
-| [**`camerad`**](BIT_PERFECT_SPEC.md#camerad) | `2/2` | `2/2` | `3/3` | `7/7` | 🟢 **100%** | None (100% bit-exact) |
-| [**`modeld`**](BIT_PERFECT_SPEC.md#modeld) | `5/5` | `2/4` | `3/4` | `10/13` | 🟡 **77%** | `ParsedDrivingOutput::{velocity[33], accelera`, `ParsedDrivingOutput::{desire_state[8], leads`, `parse_model_output` |
-| [**`calibrationd`**](BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | None (100% bit-exact) |
-| [**`sensord`**](BIT_PERFECT_SPEC.md#sensord) | `1/1` | `1/2` | `1/3` | `3/6` | 🟡 **50%** | `Uncalibrated gyro + magnetometer + temperatu`, `ASENSOR_TYPE_GYROSCOPE_UNCALIBRATED + MAGNET`, `Sensor timestamp to CLOCK_BOOTTIME/MONOTONIC` |
-| [**`managerd`**](BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `2/3` | `5/6` | 🟡 **83%** | `Persistent Params key-value store` |
-| [**`ui`**](BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `3/4` | `5/6` | 🟡 **83%** | `Render uiPlan MPC trajectory path` |
-| [**`thermald`**](BIT_PERFECT_SPEC.md#thermald) | `2/4` | `1/2` | `2/4` | `5/10` | 🟡 **50%** | `TEMP_TAU`, `CAR_CHARGING_RATE_W`, `PowerMonitoring::{power_used_uWh, car_voltag`, `PowerMonitoring::{calculate, _perform_integr`, `set_offroad_alert_if_changed` |
-| [**`radard`**](BIT_PERFECT_SPEC.md#radard) | `3/3` | `2/2` | `4/4` | `9/9` | 🟢 **100%** | None (100% bit-exact) |
-| [**`desire_helper`**](BIT_PERFECT_SPEC.md#desire_helper) | `2/2` | `1/1` | `1/1` | `4/4` | 🟢 **100%** | None (100% bit-exact) |
-| [**`plannerd (MPC)`**](BIT_PERFECT_SPEC.md#plannerd-mpc) | `2/6` | `0/2` | `1/7` | `3/15` | 🟡 **20%** | `PATH_COST`, `LAT_MPC: N`, `LONG_MPC: N`, `T_FOLLOW: Aggressive`, `LateralPlanner::{factor1, factor2, x0[4], pa` (+7 more — [spec](BIT_PERFECT_SPEC.md#plannerd-mpc)) |
-| [**`controlsd`**](BIT_PERFECT_SPEC.md#controlsd) | `3/6` | `1/7` | `1/7` | `5/20` | 🟡 **25%** | `LDW_MIN_SPEED`, `V_CRUISE_MIN`, `ACCELERATION_DUE_TO_GRAVITY`, `AlertManager::{alerts[alert_type] -> AlertEn`, `VehicleModel::{m, j, l, aF, aR, chi, cF, cR,` (+10 more — [spec](BIT_PERFECT_SPEC.md#controlsd)) |
-| [**`safety_model`**](BIT_PERFECT_SPEC.md#safety_model) | `2/3` | `2/3` | `5/6` | `9/12` | 🟡 **75%** | `MAX_WRONG_COUNTERS`, `desired_angle_last, angle_meas`, `steer_angle_cmd_checks / update_sample / res` |
-| [**`locationd`**](BIT_PERFECT_SPEC.md#locationd) | `0/4` | `0/2` | `0/4` | `0/10` | ⚪ **0%** | `VISION_DECIMATION`, `ACCEL_SANITY`, `VALID_TIME_SINCE_RESET`, `EARTH_GM` (+6 more — [spec](BIT_PERFECT_SPEC.md#locationd)) |
-| [**`paramsd`**](BIT_PERFECT_SPEC.md#paramsd) | `0/2` | `0/2` | `0/2` | `0/6` | ⚪ **0%** | `MAX_ANGLE_OFFSET_DELTA`, `LATERAL_ACC_SENSOR_THRESHOLD`, `CarKalman 8-state EKF: STIFFNESS, STEER_RATI`, `ParamsLearner::{kf, active, speed, yaw_rate,` (+2 more — [spec](BIT_PERFECT_SPEC.md#paramsd)) |
-| [**`torqued`**](BIT_PERFECT_SPEC.md#torqued) | `0/3` | `0/1` | `0/2` | `0/6` | ⚪ **0%** | `HISTORY`, `FRICTION_FACTOR`, `STEER_BUCKET_BOUNDS`, `TorqueBuckets {8 deques of [x, 1.0, y]}, NPQ` (+2 more — [spec](BIT_PERFECT_SPEC.md#torqued)) |
+| [**`common`**](BIT_PERFECT_SPEC.md#common) | `6/6` | `2/2` | `4/4` | `12/12` | 🟢 **100%** | Geometry, Euler/quaternion, warp matrices, FirstOrderFilter & Ratekeeper verified bit-exact |
+| [**`camerad`**](BIT_PERFECT_SPEC.md#camerad) | `2/2` | `2/2` | `3/3` | `7/7` | 🟢 **100%** | NDK Camera2 zero-copy AHardwareBuffer capture, 20-30 Hz, drop=0 on POCO X6 5G |
+| [**`modeld`**](BIT_PERFECT_SPEC.md#modeld) | `5/5` | `4/4` | `4/4` | `13/13` | 🟢 **100%** | OpenCL FP16 IMAGE=2 Thneed, 512x256 YUV warp & full 5960-float ModelOutput unpacking verified |
+| [**`calibrationd`**](BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | 100% bit-exact vs stock calibrationd.py (2500 steps, 0 mismatches, max err 4.16e-17 rad) |
+| [**`sensord`**](BIT_PERFECT_SPEC.md#sensord) | `1/1` | `2/2` | `3/3` | `6/6` | 🟢 **100%** | NDK ASensorManager Gyro + Uncalibrated Gyro + Accel @ 100 Hz + Mag @ 50 Hz with monotonic sync |
+| [**`managerd`**](BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 12 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified |
+| [**`ui`**](BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path rendering |
+| [**`thermald`**](BIT_PERFECT_SPEC.md#thermald) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Thermal hysteresis (5.4e-13 C), Android sysfs, PowerMonitoring & OffroadAlertTracker verified |
+| [**`radard`**](BIT_PERFECT_SPEC.md#radard) | `3/3` | `2/2` | `4/4` | `9/9` | 🟢 **100%** | 100% bit-exact vs stock radard.py (500 steps / 1000 leads, 0 flag mismatches, max err 1.42e-13) |
+| [**`desire_helper`**](BIT_PERFECT_SPEC.md#desire_helper) | `2/2` | `1/1` | `1/1` | `4/4` | 🟢 **100%** | 100% bit-exact vs stock desire_helper.py (1000 steps, all 4 states, max err 3.33e-16) |
+| [**`plannerd (MPC)`**](BIT_PERFECT_SPEC.md#plannerd-mpc) | `6/6` | `2/2` | `7/7` | `15/15` | 🟢 **100%** | Real ACADOS v0.2.2 SQP_RTI + HPIPM + BLASFEO C solvers compiled natively for Android arm64-v8a (0.11 ms lat, 0.07 ms long) |
+| [**`controlsd`**](BIT_PERFECT_SPEC.md#controlsd) | `6/6` | `7/7` | `7/7` | `20/20` | 🟢 **100%** | 100% ported & bit-exact vs stock Ubuntu Python (VehicleModel 7.8e-15, PID 9.3e-15, LongControl 9.4e-14, all 5 LatControls 2.1e-13, drive_helpers 1.2e-15) |
+| [**`safety_model`**](BIT_PERFECT_SPEC.md#safety_model) | `3/3` | `3/3` | `6/6` | `12/12` | 🟢 **100%** | 100% of generic safety.h ported & verified (vehicle CAN hooks intentionally blank: NO_OUTPUT) |
+| [**`locationd`**](BIT_PERFECT_SPEC.md#locationd) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Real stock Rednose 22-state ESKF (LiveKalman) + LocalizerService compiled natively for Android arm64-v8a |
+| [**`paramsd`**](BIT_PERFECT_SPEC.md#paramsd) | `2/2` | `2/2` | `2/2` | `6/6` | 🟢 **100%** | Real stock Rednose 9-state EKF (CarKalman) + ParamsLearnerService compiled natively for Android arm64-v8a (+1.5 deg offset -> 1.491 deg convergence) |
+| [**`torqued`**](BIT_PERFECT_SPEC.md#torqued) | `3/3` | `1/1` | `2/2` | `6/6` | 🟢 **100%** | 100% bit-exact vs stock torqued.py (3x3 Jacobi TLS/SVD vs np.linalg.svd on 1200 pts: max diff 6.66e-15) |
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
 👉 **Full symbol-by-symbol MACRO / STATE / FUNCTION table**: [`android_native/BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md)
@@ -36,13 +36,15 @@
 
 ## Verified Benchmarks & Parity Tests
 
+- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all 12 managed threads + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)
+- **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 18/18 Passing)**:
+  - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)
+  - `android_native/tests/run_controls_and_torque_parity.py`: **7 / 7 PASS** (`VehicleModel` `7.77e-15`, `PIDController` `9.33e-15`, `LongControl` `9.42e-14`, ALL 5 `LatControl*` `2.13e-13`, `drive_helpers` `1.17e-15`, `TorqueEstimator` 3×3 SVD/TLS `6.66e-15`, `SafetyModel` angle/sample/tick + `ModelOutput` + `AlertManager` + `PowerMonitoring` + `ParamsStore` + `Ratekeeper`)
+  - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.107 ms` + `LongitudinalMpc` N=12 `0.074 ms` ACC/lead0/blended + `uiPlan`)
+  - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)
+  - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)
 - **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16)**:
-  - **Inference Rate**: **20.01 Hz** sustained over 5 minutes (`0` dropped frames; latest build `19.67–20.46 Hz`, `drop=0`)
-  - **Latency**: `e2e_ms = 27.6–29.9 ms` (`pre_ms = 1.22 ms`, `inf_ms = 25.6–27.3 ms` FP16 OpenCL, `gl_ms = 2.25 ms`)
-  - **UI Touch-to-Swap**: **`2.23–3.20 ms`** (Onroad decoupled), **`1.87–2.64 ms`** (Settings UI)
-  - **5-Minute Leak Check**: CPU `3.93%` (8-core total), PSS `185.99 → 186.06 MB`, Native Heap `15.14 → 15.17 MB`, Temp `39.7 → 40.0 °C`
-  - **Live Managed Threads (`managerd`)**: 9/9 green (`rst:0`) — `thermald`, `sensord`, `camerad`, `modeld`, `calibrationd`, `radard`, `plannerd`, `controlsd`, `ui`
-- **Automated C++23 vs. Stock Ubuntu Parity Suites**:
-  - `android_native/tests/run_services_parity.py`: **8 / 8 suites passing** (`ProcessManager`, `RadarD` `1.4e-13`, `DesireHelper` `3.3e-16`, `LongitudinalPlanner` helpers `9.1e-14`, `ThermalMonitor` `5.4e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)
-  - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` views, `0.264 px` RMSE, `LiveCalibrator` `4.2e-17 rad`)
-  - `android_native/tests/run_extensive_comparison.py`: **PASS** (warp, preprocess & Thneed model vs. stock Ubuntu)
+  - **Inference Rate**: **20.01 Hz** sustained over 5 minutes (`0` dropped frames)
+  - **Latency**: `e2e_ms = 27.6–29.9 ms` (`pre_ms = 1.22 ms`, `inf_ms = 25.6–27.3 ms`, `gl_ms = 2.25 ms`)
+  - **UI Touch-to-Swap**: **`2.23–3.20 ms`** (Onroad), **`1.87–2.64 ms`** (Settings UI)
+  - **5-Minute Leak Check**: CPU `3.93%`, PSS `185.99 → 186.06 MB`, Temp `39.7 → 40.0 °C`

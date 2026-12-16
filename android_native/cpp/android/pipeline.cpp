@@ -74,13 +74,16 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   init_dev.started = true;
   bus_.device_state.publish(init_dev);
 
-  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 9 driving threads!
+  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 12 driving threads!
   manager_ = std::make_unique<ProcessManager>(bus_, 500);
   manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
   manager_->register_thread("sensord",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_sensord(c); },      4.0);
   manager_->register_thread("camerad",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_camerad(c); },      5.0);
   manager_->register_thread("modeld",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_modeld(c); },       8.0);
   manager_->register_thread("calibrationd", ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_calibrationd(c); }, 5.0);
+  manager_->register_thread("locationd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_locationd(c); },    5.0);
+  manager_->register_thread("paramsd",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_paramsd(c); },      5.0);
+  manager_->register_thread("torqued",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_torqued(c); },      5.0);
   manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
   manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
   manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
@@ -89,7 +92,7 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   }, 6.0);
 
   manager_->start();
-  LP_PIPE_LOGI("ProcessManager started 9 managed openpilot service threads");
+  LP_PIPE_LOGI("ProcessManager started 12 managed openpilot service threads");
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
@@ -564,7 +567,100 @@ void NativePipeline::thread_calibrationd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 6: radard (20 Hz, OnlyOnroad) — ports selfdrive/controls/radard.py
+// MANAGED THREAD 6: locationd (20 Hz, OnlyOnroad) — Rednose 22-State LiveKalman ESKF
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_locationd(ThreadContext& ctx) {
+  LocalizerService localizer;
+  uint64_t odom_seq = 0;
+  uint64_t imu_seq = 0;
+  uint64_t cal_seq = 0;
+
+  while (ctx.running()) {
+    CameraOdometryMsg odom{};
+    const bool got_odom = bus_.camera_odometry.wait_next(odom_seq, odom, 60, ctx.stop_token());
+    const double now_s = static_cast<double>(monotonic_time_ns()) * 1e-9;
+
+    ImuSensorMsg imu{};
+    uint64_t cur_imu_seq = 0;
+    if (bus_.imu_sensor.latest(imu, &cur_imu_seq) && cur_imu_seq != imu_seq) {
+      imu_seq = cur_imu_seq;
+      localizer.handle_imu(now_s, imu);
+    }
+
+    LiveCalibrationMsg cal{};
+    uint64_t cur_cal_seq = 0;
+    if (bus_.live_calibration.latest(cal, &cur_cal_seq) && cur_cal_seq != cal_seq) {
+      cal_seq = cur_cal_seq;
+      localizer.handle_live_calib(now_s, cal);
+    }
+
+    CarStateMsg cs{};
+    if (bus_.car_state.latest(cs)) {
+      localizer.handle_car_state(now_s, cs);
+    }
+
+    if (got_odom) {
+      localizer.handle_cam_odo(now_s, odom);
+      const LiveLocationKalmanMsg llk = localizer.build_live_location(now_s);
+      bus_.live_location_kalman.publish(llk);
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 7: paramsd (20 Hz, OnlyOnroad) — Rednose 9-State CarKalman EKF
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_paramsd(ThreadContext& ctx) {
+  ParamsLearnerService learner;
+  uint64_t llk_seq = 0;
+
+  while (ctx.running()) {
+    LiveLocationKalmanMsg llk{};
+    if (bus_.live_location_kalman.wait_next(llk_seq, llk, 100, ctx.stop_token())) {
+      const double now_s = static_cast<double>(monotonic_time_ns()) * 1e-9;
+      CarStateMsg cs{};
+      if (bus_.car_state.latest(cs)) {
+        learner.handle_car_state(now_s, cs);
+      }
+      learner.handle_live_location(now_s, llk);
+      bus_.live_parameters.publish(learner.get_msg());
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 8: torqued (4 Hz publish, OnlyOnroad) — Online TorqueBuckets + SVD/TLS
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_torqued(ThreadContext& ctx) {
+  TorqueEstimator estimator;
+  uint64_t llk_seq = 0;
+  uint64_t frame = 0;
+
+  while (ctx.running()) {
+    LiveLocationKalmanMsg llk{};
+    if (bus_.live_location_kalman.wait_next(llk_seq, llk, 100, ctx.stop_token())) {
+      const double now_s = static_cast<double>(monotonic_time_ns()) * 1e-9;
+      CarStateMsg cs{};
+      ControlsStateMsg ctrl{};
+      if (bus_.car_state.latest(cs)) {
+        estimator.handle_car_state(now_s, cs.v_ego, cs.steering_pressed);
+      }
+      if (bus_.controls_state.latest(ctrl)) {
+        estimator.handle_car_control(now_s, 0.0, ctrl.active);
+      }
+      estimator.handle_live_location(now_s, llk.angular_velocity_calib[2], llk.orientation_ned[0]);
+      if ((frame++ % 5) == 0) {
+        bus_.live_torque_parameters.publish(estimator.get_msg(llk.valid));
+      }
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 9: radard (20 Hz, OnlyOnroad) — ports selfdrive/controls/radard.py
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_radard(ThreadContext& ctx) {
   RadarD radar(0.05, 0);
@@ -577,11 +673,22 @@ void NativePipeline::thread_radard(ThreadContext& ctx) {
       CarStateMsg cs{};
       const bool cs_ok = bus_.car_state.latest(cs);
       VisionLeadInput l0{};
-      l0.x = md.out.lead_x;
-      l0.y = md.out.lead_y;
-      l0.v = md.out.lead_v;
-      l0.prob = md.out.lead_prob;
+      l0.x = md.out.leads_v3[0].x[0];
+      l0.y = md.out.leads_v3[0].y[0];
+      l0.v = md.out.leads_v3[0].v[0];
+      l0.x_std = md.out.leads_v3[0].x_std[0];
+      l0.y_std = md.out.leads_v3[0].y_std[0];
+      l0.v_std = md.out.leads_v3[0].v_std[0];
+      l0.prob = md.out.leads_v3[0].prob;
+
       VisionLeadInput l1{};
+      l1.x = md.out.leads_v3[1].x[0];
+      l1.y = md.out.leads_v3[1].y[0];
+      l1.v = md.out.leads_v3[1].v[0];
+      l1.x_std = md.out.leads_v3[1].x_std[0];
+      l1.y_std = md.out.leads_v3[1].y_std[0];
+      l1.v_std = md.out.leads_v3[1].v_std[0];
+      l1.prob = md.out.leads_v3[1].prob;
 
       const double model_v_ego = cs_ok && cs.can_valid ? cs.v_ego : static_cast<double>(md.out.pose_trans[0]);
       const RadarStateMsg rs = radar.update(cs.v_ego, cs_ok, l0, l1, model_v_ego, true,
@@ -611,9 +718,11 @@ void NativePipeline::thread_plannerd(ThreadContext& ctx) {
 
       LateralPlanMsg lat{};
       LongitudinalPlanMsg lon{};
-      planner.update(md, rs, cs, ctrl, LongitudinalPersonality::Standard, lat, lon);
+      UiPlanMsg uip{};
+      planner.update(md, rs, cs, ctrl, LongitudinalPersonality::Standard, lat, lon, &uip);
       bus_.lateral_plan.publish(lat);
       bus_.longitudinal_plan.publish(lon);
+      if (uip.valid) bus_.ui_plan.publish(uip);
     }
     ctx.heartbeat();
   }
@@ -1009,11 +1118,20 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
           static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
           held_frame->width, held_frame->height, held_frame->intrinsics, cal.snap.smooth_rpy, true);
 
+      UiPlanMsg uip{};
+      ParsedDrivingOutput draw_out = md.out;
+      if (bus_.ui_plan.latest(uip) && uip.valid && uip.pos_x[kTrajectorySize - 1] > 1.0f) {
+        draw_out.path.x = uip.pos_x;
+        draw_out.path.y = uip.pos_y;
+        draw_out.path.z = uip.pos_z;
+        draw_out.max_draw_distance = std::clamp(uip.pos_x[kTrajectorySize - 1], kMinDrawDistance, kMaxDrawDistance);
+      }
+
       renderer.clear_screen();
       renderer.render_camera_and_lanes(
           static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
           static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-          st, md.out, ui.settings().experimental_mode);
+          st, draw_out, ui.settings().experimental_mode);
 
       ScreenTransform ui_st = st;
       ui_st.sx_bias += cam_rect.x;

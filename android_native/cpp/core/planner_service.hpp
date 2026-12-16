@@ -10,6 +10,10 @@
 #include "service_bus.hpp"
 #include "thermal_service.hpp"
 
+#ifdef LP_USE_ACADOS_MPC
+#include "acados_mpc.hpp"
+#endif
+
 namespace lp {
 
 // ---------------------------------------------------------------------------
@@ -110,7 +114,8 @@ class DesireHelper {
 };
 
 // ---------------------------------------------------------------------------
-// Exact C++23 port of stock drive_helpers + longitudinal_planner + lateral_planner
+// Exact C++23 port of stock plannerd.py + lateral_planner.py + longitudinal_planner.py
+// Uses the real ACADOS SQP_RTI + HPIPM + BLASFEO C solvers when LP_USE_ACADOS_MPC is defined!
 // ---------------------------------------------------------------------------
 struct PlannerCarParams {
   double wheelbase = 2.7;
@@ -119,6 +124,17 @@ struct PlannerCarParams {
   double mass = 1600.0;
   double tire_stiffness_rear = 120000.0;
 };
+
+inline std::array<double, kTrajectorySize> cumtrapz_33(
+    const std::array<double, kTrajectorySize>& x,
+    const std::array<double, kTrajectorySize>& t) noexcept {
+  std::array<double, kTrajectorySize> res{};
+  res[0] = 0.0;
+  for (int i = 1; i < kTrajectorySize; ++i) {
+    res[i] = res[i - 1] + 0.5 * (x[i - 1] + x[i]) * (t[i] - t[i - 1]);
+  }
+  return res;
+}
 
 class DrivingPlanner {
  public:
@@ -131,6 +147,22 @@ class DrivingPlanner {
   static constexpr double kACruiseMin = -1.2;
   static constexpr double kMaxVelErr = 5.0;
   static constexpr double kStopDistance = 6.0;
+
+  // Exact stock lateral_planner.py cost weights
+  static constexpr double kPathCost = 1.0;
+  static constexpr double kLateralMotionCost = 0.11;
+  static constexpr double kLateralAccelCost = 0.0;
+  static constexpr double kLateralJerkCost = 0.04;
+  static constexpr double kSteeringRateCost = 700.0;
+
+  static constexpr std::array<double, kTrajectorySize> kTIdxsD = []() consteval {
+    std::array<double, kTrajectorySize> a{};
+    for (int i = 0; i < kTrajectorySize; ++i) {
+      const double f = static_cast<double>(i) / 32.0;
+      a[i] = 10.0 * f * f;
+    }
+    return a;
+  }();
 
   // Exact stock longitudinal_planner.py::get_max_accel
   static double get_max_accel(double v_ego) noexcept {
@@ -167,7 +199,17 @@ class DrivingPlanner {
   }
 
   explicit DrivingPlanner(PlannerCarParams cp = {})
-      : cp_(cp), v_desired_filter_(0.0, 2.0, kDtMdl, true) {}
+      : cp_(cp),
+        factor1_(cp.wheelbase - cp.center_to_front),
+        factor2_((cp.center_to_front * cp.mass) / (cp.wheelbase * cp.tire_stiffness_rear)),
+        v_desired_filter_(0.0, 2.0, kDtMdl, true) {
+    v_plan_.fill(kMinSpeed);
+    v_desired_trajectory_full_.fill(0.0);
+    a_desired_trajectory_full_.fill(0.0);
+#ifdef LP_USE_ACADOS_MPC
+    lat_mpc_.reset(lat_x0_);
+#endif
+  }
 
   void update(const ModelV2Msg& md,
               const RadarStateMsg& rs,
@@ -175,11 +217,15 @@ class DrivingPlanner {
               const ControlsStateMsg& controls,
               LongitudinalPersonality personality,
               LateralPlanMsg& lat_out,
-              LongitudinalPlanMsg& lon_out) {
+              LongitudinalPlanMsg& lon_out,
+              UiPlanMsg* ui_plan_out = nullptr) {
     const auto t0 = std::chrono::steady_clock::now();
 
-    // --- 1) Lateral Planner (path geometry + DesireHelper + curvature trajectory) ---
-    desire_helper_.update(cs, controls.active, 0.0);
+    // --- 1) DesireHelper (exact stock desire_helper.py) ---
+    const double lane_change_prob =
+        static_cast<double>(md.out.desire_state[static_cast<size_t>(Desire::LaneChangeLeft)]) +
+        static_cast<double>(md.out.desire_state[static_cast<size_t>(Desire::LaneChangeRight)]);
+    desire_helper_.update(cs, controls.active, lane_change_prob);
 
     lat_out = {};
     lat_out.model_mono_time_ns = md.timestamp_eof_ns;
@@ -187,12 +233,159 @@ class DrivingPlanner {
     lat_out.lane_change_state = desire_helper_.state();
     lat_out.lane_change_direction = desire_helper_.direction();
 
-    const double v_ego_plan = std::max(kMinSpeed, cs.v_ego);
+    const double v_model_err = get_speed_error(static_cast<double>(md.out.pose_trans[0]), cs.v_ego);
+
+    std::array<double, kTrajectorySize> y_pts{}, heading_pts{}, yaw_rate_pts{}, path_z{};
     for (int i = 0; i < kTrajectorySize; ++i) {
+      y_pts[i] = static_cast<double>(md.out.path.y[i]);
+      path_z[i] = static_cast<double>(md.out.path.z[i]);
+      heading_pts[i] = static_cast<double>(md.out.orientation.z[i]);
+      yaw_rate_pts[i] = static_cast<double>(md.out.orientation_rate.z[i]);
+      const double vx = static_cast<double>(md.out.velocity.x[i]);
+      const double vy = static_cast<double>(md.out.velocity.y[i]);
+      const double vz = static_cast<double>(md.out.velocity.z[i]);
+      const double car_speed = std::sqrt(vx * vx + vy * vy + vz * vz) - v_model_err;
+      v_plan_[i] = std::max(kMinSpeed, car_speed);
       lat_out.d_path_points[i] = md.out.path.y[i];
     }
+    const double v_ego_lat = v_plan_[0];
 
-    // Derive smooth heading psi(t) & curvature kappa(t) from 3D planned path (x[i], y[i])
+#ifdef LP_USE_ACADOS_MPC
+    // --- 2A) REAL STOCK ACADOS LateralMpc (N=32) ---
+    lat_mpc_.set_weights(kPathCost, kLateralMotionCost, kLateralAccelCost, kLateralJerkCost, kSteeringRateCost);
+    std::array<std::array<double, LateralMpc::kPDim>, LateralMpc::kN + 1> lat_p{};
+    for (int i = 0; i <= LateralMpc::kN; ++i) {
+      lat_p[i][0] = v_plan_[i];
+      lat_p[i][1] = std::max(0.0, factor1_ - factor2_ * v_plan_[i] * v_plan_[i]);
+    }
+    lat_mpc_.run(lat_x0_, lat_p, y_pts, heading_pts, yaw_rate_pts);
+
+    std::array<double, LateralMpc::kN + 1> x_sol_3{};
+    bool mpc_nans = false;
+    for (int i = 0; i <= LateralMpc::kN; ++i) {
+      x_sol_3[i] = lat_mpc_.x_sol[i][3];
+      if (!std::isfinite(x_sol_3[i])) mpc_nans = true;
+    }
+    lat_x0_[3] = linear_interp(kDtMdl, kTIdxsD.data(), x_sol_3.data(), LateralMpc::kN + 1);
+
+    if (mpc_nans || lat_mpc_.solution_status != 0) {
+      lat_x0_.fill(0.0);
+      lat_mpc_.reset(lat_x0_);
+      lat_x0_[3] = controls.curvature * v_ego_lat;
+    }
+    if (lat_mpc_.cost > 1e6 || mpc_nans) {
+      ++solution_invalid_cnt_;
+    } else {
+      solution_invalid_cnt_ = 0;
+    }
+
+    for (int i = 0; i < kControlN; ++i) {
+      lat_out.psis[i] = static_cast<float>(lat_mpc_.x_sol[i][2]);
+      lat_out.curvatures[i] = static_cast<float>(lat_mpc_.x_sol[i][3] / v_ego_lat);
+      lat_out.curvature_rates[i] = (i + 1 < kControlN)
+                                       ? static_cast<float>(lat_mpc_.u_sol[i] / v_ego_lat)
+                                       : 0.0f;
+    }
+    lat_out.mpc_solution_valid = md.valid && (solution_invalid_cnt_ < 2);
+    lat_out.solver_exec_time_s = lat_mpc_.solve_time;
+    lat_out.valid = md.valid;
+
+    // --- 3A) REAL STOCK ACADOS LongitudinalMpc (N=12) ---
+    long_mpc_.set_mode_blended(controls.experimental_mode);
+    const double v_ego = std::max(0.0, cs.v_ego);
+    double v_cruise = std::min(controls.v_cruise_kph, kVCruiseMaxKph) * kKphToMs;
+    const bool reset_state = !controls.enabled;
+    const bool prev_accel_constraint = !(reset_state || cs.standstill);
+
+    std::array<double, 2> accel_limits =
+        !long_mpc_.is_blended()
+            ? std::array<double, 2>{kACruiseMin, get_max_accel(v_ego)}
+            : std::array<double, 2>{kAccelMin, kAccelMax};
+    std::array<double, 2> accel_limits_turns =
+        !long_mpc_.is_blended()
+            ? limit_accel_in_turns(v_ego, cs.steering_angle_deg, accel_limits, cp_)
+            : std::array<double, 2>{kAccelMin, kAccelMax};
+
+    if (reset_state) {
+      v_desired_filter_.set(v_ego);
+      a_desired_ = std::clamp(cs.a_ego, accel_limits[0], accel_limits[1]);
+    }
+    v_desired_filter_.set(std::max(0.0, v_desired_filter_.update(v_ego)));
+    if (controls.force_decel) v_cruise = 0.0;
+
+    accel_limits_turns[0] = std::min(accel_limits_turns[0], a_desired_ + 0.05);
+    accel_limits_turns[1] = std::max(accel_limits_turns[1], a_desired_ - 0.05);
+
+    long_mpc_.set_weights(prev_accel_constraint, personality);
+    long_mpc_.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1]);
+    long_mpc_.set_cur_state(v_desired_filter_.value(), a_desired_);
+
+    // Exact stock LongitudinalPlanner::parse_model
+    std::array<double, kTrajectorySize> px_d{}, vx_d{}, ax_d{};
+    for (int i = 0; i < kTrajectorySize; ++i) {
+      px_d[i] = static_cast<double>(md.out.path.x[i]);
+      vx_d[i] = static_cast<double>(md.out.velocity.x[i]);
+      ax_d[i] = static_cast<double>(md.out.acceleration.x[i]);
+    }
+    std::array<double, LongitudinalMpc::kN + 1> mx{}, mv{}, ma{}, mj{};
+    if (md.valid) {
+      for (int i = 0; i <= LongitudinalMpc::kN; ++i) {
+        const double t = LongitudinalMpc::kTIdxs[i];
+        mx[i] = linear_interp(t, kTIdxsD.data(), px_d.data(), kTrajectorySize) - v_model_err * t;
+        mv[i] = linear_interp(t, kTIdxsD.data(), vx_d.data(), kTrajectorySize) - v_model_err;
+        ma[i] = linear_interp(t, kTIdxsD.data(), ax_d.data(), kTrajectorySize);
+        mj[i] = 0.0;
+      }
+    }
+
+    long_mpc_.update(rs, v_cruise, mx, mv, ma, mj, personality);
+
+    for (int i = 0; i < kTrajectorySize; ++i) {
+      v_desired_trajectory_full_[i] =
+          linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.v_solution.data(), LongitudinalMpc::kN + 1);
+      a_desired_trajectory_full_[i] =
+          linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.a_solution.data(), LongitudinalMpc::kN + 1);
+    }
+    for (int i = 0; i < kControlN; ++i) {
+      lon_out.speeds[i] = static_cast<float>(v_desired_trajectory_full_[i]);
+      lon_out.accels[i] = static_cast<float>(a_desired_trajectory_full_[i]);
+      lon_out.jerks[i] = static_cast<float>(
+          linear_interp(kTIdxsD[i], LongitudinalMpc::kTIdxs.data(), long_mpc_.j_solution.data(), LongitudinalMpc::kN));
+    }
+
+    const double a_prev = a_desired_;
+    a_desired_ = linear_interp(kDtMdl, kTIdxsD.data(), a_desired_trajectory_full_.data(), kControlN);
+    v_desired_filter_.set(v_desired_filter_.value() + kDtMdl * (a_desired_ + a_prev) * 0.5);
+
+    lon_out.model_mono_time_ns = md.timestamp_eof_ns;
+    lon_out.has_lead = rs.lead_one.status;
+    lon_out.fcw = (long_mpc_.crash_cnt > 2.0) && !cs.standstill;
+    lon_out.personality = personality;
+    lon_out.source = long_mpc_.source;
+    lon_out.solver_exec_time_s = long_mpc_.solve_time;
+    lon_out.valid = md.valid;
+
+    // --- 4) Exact stock plannerd.py::publish_ui_plan ---
+    if (ui_plan_out) {
+      const auto plan_odo = cumtrapz_33(v_desired_trajectory_full_, kTIdxsD);
+      const auto model_odo = cumtrapz_33(v_plan_, kTIdxsD);
+      std::array<double, kTrajectorySize> lat_x{}, lat_y{};
+      for (int i = 0; i < kTrajectorySize; ++i) {
+        lat_x[i] = lat_mpc_.x_sol[i][0];
+        lat_y[i] = lat_mpc_.x_sol[i][1];
+      }
+      ui_plan_out->frame_id = md.frame_id;
+      for (int i = 0; i < kTrajectorySize; ++i) {
+        ui_plan_out->pos_x[i] = static_cast<float>(linear_interp(plan_odo[i], model_odo.data(), lat_x.data(), kTrajectorySize));
+        ui_plan_out->pos_y[i] = static_cast<float>(linear_interp(plan_odo[i], model_odo.data(), lat_y.data(), kTrajectorySize));
+        ui_plan_out->pos_z[i] = static_cast<float>(linear_interp(plan_odo[i], model_odo.data(), path_z.data(), kTrajectorySize));
+        ui_plan_out->accel[i] = static_cast<float>(a_desired_trajectory_full_[i]);
+      }
+      ui_plan_out->valid = md.valid;
+    }
+    (void)t0;
+#else
+    // Lightweight fallback only when compiled without ACADOS (e.g. header-only micro tests)
     for (int i = 0; i < kControlN; ++i) {
       const int i0 = std::max(0, i - 1);
       const int i1 = std::min(kTrajectorySize - 1, i + 1);
@@ -204,111 +397,54 @@ class DrivingPlanner {
       const int i0 = std::max(0, i - 1);
       const int i1 = std::min(kControlN - 1, i + 1);
       const double ds = std::max(0.25, static_cast<double>(md.out.path.x[i1] - md.out.path.x[i0]));
-      const double dpsi = static_cast<double>(lat_out.psis[i1] - lat_out.psis[i0]);
-      lat_out.curvatures[i] = static_cast<float>(std::clamp(dpsi / ds, -0.2, 0.2));
+      lat_out.curvatures[i] = static_cast<float>(std::clamp(static_cast<double>(lat_out.psis[i1] - lat_out.psis[i0]) / ds, -0.2, 0.2));
     }
     for (int i = 0; i + 1 < kControlN; ++i) {
       const double dt = std::max(0.05, static_cast<double>(kTIdxsFloat[i + 1] - kTIdxsFloat[i]));
       lat_out.curvature_rates[i] = static_cast<float>((lat_out.curvatures[i + 1] - lat_out.curvatures[i]) / dt);
     }
-    lat_out.curvature_rates[kControlN - 1] = 0.0f;
     lat_out.mpc_solution_valid = md.valid && std::isfinite(lat_out.curvatures[0]);
     lat_out.valid = md.valid;
 
-    // --- 2) Longitudinal Planner (stock cruise + lead-following + FCW) ---
-    const double v_ego = std::max(0.0, cs.v_ego);
-    const double v_cruise = controls.force_decel
-                                ? 0.0
-                                : (std::min(controls.v_cruise_kph, kVCruiseMaxKph) * kKphToMs);
-
-    std::array<double, 2> accel_limits =
-        controls.experimental_mode
-            ? std::array<double, 2>{kAccelMin, kAccelMax}
-            : limit_accel_in_turns(v_ego, cs.steering_angle_deg, {kACruiseMin, get_max_accel(v_ego)}, cp_);
-
-    if (!controls.enabled) {
-      v_desired_filter_.set(v_ego);
-      a_desired_ = std::clamp(cs.a_ego, accel_limits[0], accel_limits[1]);
-    } else {
-      v_desired_filter_.update(v_ego);
-      v_desired_filter_.set(std::max(0.0, v_desired_filter_.value()));
-    }
-
-    accel_limits[0] = std::min(accel_limits[0], a_desired_ + 0.05);
-    accel_limits[1] = std::max(accel_limits[1], a_desired_ - 0.05);
-
-    const double t_follow = get_t_follow(personality);
-    double v_cur = v_desired_filter_.value();
-    double a_cur = a_desired_;
-    const char* source = controls.experimental_mode ? "e2e" : "cruise";
-    bool danger_ttc = false;
-
-    for (int i = 0; i < kControlN; ++i) {
-      const double t = static_cast<double>(kTIdxsFloat[i]);
-      const double dt = (i == 0) ? kDtMdl : std::max(0.05, static_cast<double>(kTIdxsFloat[i] - kTIdxsFloat[i - 1]));
-
-      // Cruise acceleration command
-      double a_cmd = std::clamp((v_cruise - v_cur) * 0.6, accel_limits[0], accel_limits[1]);
-
-      // Lead-following constraint (stock desired follow distance = t_follow * v + 6.0m)
-      if (rs.lead_one.status && rs.lead_one.d_rel > 0.5) {
-        const double lead_v = std::max(0.0, rs.lead_one.v_lead_k + rs.lead_one.a_lead_k * std::min(t, rs.lead_one.a_lead_tau));
-        const double lead_d = rs.lead_one.d_rel + (lead_v - v_cur) * t;
-        const double desired_d = t_follow * v_cur + kStopDistance;
-        const double dist_err = lead_d - desired_d;
-        const double rel_v = lead_v - v_cur;
-        const double a_lead = std::clamp(0.45 * dist_err + 0.85 * rel_v, kAccelMin, accel_limits[1]);
-        if (a_lead < a_cmd) {
-          a_cmd = a_lead;
-          source = "lead0";
-        }
-        // FCW check: imminent collision (< 1.5s closing TTC & strong deceleration needed)
-        if (i == 0 && rs.lead_one.fcw && rel_v < -3.0 && (rs.lead_one.d_rel / std::max(0.5, -rel_v)) < 1.8) {
-          danger_ttc = true;
-        }
-      }
-
-      const double jerk = (a_cmd - a_cur) / dt;
-      a_cur = std::clamp(a_cmd, kAccelMin, kAccelMax);
-      v_cur = std::max(0.0, v_cur + a_cur * dt);
-
-      lon_out.speeds[i] = static_cast<float>(v_cur);
-      lon_out.accels[i] = static_cast<float>(a_cur);
-      lon_out.jerks[i] = static_cast<float>(jerk);
-    }
-
-    if (danger_ttc && !cs.standstill) {
-      ++crash_cnt_;
-    } else {
-      crash_cnt_ = 0;
-    }
-
-    // Save 0.05s interpolated state for next step (exact stock longitudinal_planner.py lines 151-153)
-    const double a_prev = a_desired_;
-    a_desired_ = lon_out.accels[0];
-    v_desired_filter_.set(std::max(0.0, v_desired_filter_.value() + kDtMdl * (a_desired_ + a_prev) * 0.5));
-
     const double exec_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     lat_out.solver_exec_time_s = exec_s;
-
     lon_out.model_mono_time_ns = md.timestamp_eof_ns;
     lon_out.has_lead = rs.lead_one.status;
-    lon_out.fcw = (crash_cnt_ > 2) && !cs.standstill;
     lon_out.personality = personality;
-    lon_out.source = source;
+    lon_out.source = "cruise";
     lon_out.solver_exec_time_s = exec_s;
     lon_out.valid = md.valid;
-    (void)v_ego_plan;
+    (void)v_ego_lat;
+    (void)y_pts;
+    (void)heading_pts;
+    (void)yaw_rate_pts;
+    (void)path_z;
+    (void)ui_plan_out;
+#endif
   }
 
   const DesireHelper& desire_helper() const noexcept { return desire_helper_; }
+#ifdef LP_USE_ACADOS_MPC
+  const LateralMpc& lat_mpc() const noexcept { return lat_mpc_; }
+  const LongitudinalMpc& long_mpc() const noexcept { return long_mpc_; }
+#endif
 
  private:
   PlannerCarParams cp_;
+  double factor1_ = 1.5;
+  double factor2_ = 0.0;
   DesireHelper desire_helper_;
   FirstOrderFilter v_desired_filter_;
   double a_desired_ = 0.0;
-  int crash_cnt_ = 0;
+  std::array<double, kTrajectorySize> v_plan_{};
+  std::array<double, kTrajectorySize> v_desired_trajectory_full_{};
+  std::array<double, kTrajectorySize> a_desired_trajectory_full_{};
+#ifdef LP_USE_ACADOS_MPC
+  LateralMpc lat_mpc_;
+  LongitudinalMpc long_mpc_;
+  std::array<double, LateralMpc::kXDim> lat_x0_{0.0, 0.0, 0.0, 0.0};
+  int solution_invalid_cnt_ = 0;
+#endif
 };
 
 }  // namespace lp

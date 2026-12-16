@@ -14,11 +14,14 @@
 #include "../core/controls_service.hpp"
 #include "../core/driving_engine.hpp"
 #include "../core/intrinsic_calibrator.hpp"
+#include "../core/location_service.hpp"
+#include "../core/params_service.hpp"
 #include "../core/planner_service.hpp"
 #include "../core/process_manager.hpp"
 #include "../core/radar_service.hpp"
 #include "../core/service_bus.hpp"
 #include "../core/thermal_service.hpp"
+#include "../core/torque_service.hpp"
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
 #include "sensor_ndk.hpp"
@@ -111,6 +114,9 @@ class NativePipeline {
   void thread_camerad(ThreadContext& ctx);
   void thread_modeld(ThreadContext& ctx);
   void thread_calibrationd(ThreadContext& ctx);
+  void thread_locationd(ThreadContext& ctx);
+  void thread_paramsd(ThreadContext& ctx);
+  void thread_torqued(ThreadContext& ctx);
   void thread_radard(ThreadContext& ctx);
   void thread_plannerd(ThreadContext& ctx);
   void thread_controlsd(ThreadContext& ctx);

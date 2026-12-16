@@ -796,13 +796,13 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
                       "Managed Driving Service Threads (managerd)", kColWhite, TextAlign::Left, true);
 
     const float col_w = (pcard.w - 60.0f * s) * 0.5f;
-    const float row_step = 78.0f * s;
-    for (size_t i = 0; i < manager_state.processes.size() && i < 10; ++i) {
+    const float row_step = 66.0f * s;
+    for (size_t i = 0; i < manager_state.processes.size() && i < 12; ++i) {
       const auto& p = manager_state.processes[i];
-      const int col = static_cast<int>(i / 5);
-      const int row = static_cast<int>(i % 5);
+      const int col = static_cast<int>(i / 6);
+      const int row = static_cast<int>(i % 6);
       const float rx = pcard.x + 30.0f * s + col * col_w;
-      const float ry = pcard.y + 98.0f * s + row * row_step;
+      const float ry = pcard.y + 92.0f * s + row * row_step;
 
       const UiColor dot_col = p.running ? kColToggleOn : (p.should_be_running ? kColDanger : UiColor::hex(0x666666));
       canvas_.fill_circle(rx + 12.0f * s, ry, 10.0f * s, dot_col);

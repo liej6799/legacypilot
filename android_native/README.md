@@ -8,7 +8,7 @@ Pure native Android NDK **C++23** implementation of stock openpilot (`legacy_mod
 
 [![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)](BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **152** exact stock Ubuntu openpilot items (**85/152 · 55.9%** bit-exact: **36/55** macros & constants, **16/35** state variables, **33/62** functions & solvers) across **16** crucial services (**13/16** active, **4** at 100%). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
+<sub>* Tracks **152** exact stock Ubuntu openpilot items (**152/152 · 100.0%** bit-exact: **55/55** macros & constants, **35/35** state variables, **62/62** functions & solvers) across **16** crucial services (**16/16** active, **16/16** at 100%; vehicle CAN hooks intentionally blank `SafetyMode::NoOutput`, optional external GNSS hardware deferred). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
 
 ## Design Principles
 

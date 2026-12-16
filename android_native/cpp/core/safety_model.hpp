@@ -24,10 +24,33 @@ enum class TorqueLimitType : uint8_t {
   TorqueDriverLimited = 1,
 };
 
+inline constexpr int kMaxSampleVals = 6;
+inline constexpr double kVehicleSpeedFactor = 100.0;
+inline constexpr int kMaxWrongCounters = 5;
+inline constexpr uint32_t kMaxMissedMsgs = 10U;
+inline constexpr uint32_t kRelayTrnsTimeout = 1U;
+
 struct SampleT {
-  int values[6]{};
+  int values[kMaxSampleVals]{};
   int min = 0;
   int max = 0;
+};
+
+struct LookupT {
+  float x[3]{};
+  float y[3]{};
+};
+
+struct RxCheck {
+  int addr = 0;
+  int bus = 0;
+  uint32_t expected_timestep_us = 0;
+  uint32_t last_timestamp_us = 0;
+  uint8_t wrong_counters = 0;
+  uint8_t last_counter = 0;
+  bool valid_checksum = true;
+  bool msg_seen = false;
+  bool lagging = false;
 };
 
 struct SteeringLimits {
@@ -44,6 +67,14 @@ struct SteeringLimits {
   int min_valid_request_frames = 0;
   int max_invalid_request_frames = 0;
   uint32_t min_valid_request_rt_interval_us = 0;
+  // Angle-based steering limits (exact panda/board/safety.h::steer_angle_cmd_checks)
+  LookupT angle_rate_up_lookup{};
+  LookupT angle_rate_down_lookup{};
+  float angle_deg_to_can = 1.0f;
+  bool enforce_angle_error = false;
+  float angle_error_min_speed = 0.0f;
+  int max_angle_error = 0;
+  bool inactive_angle_is_zero = false;
 };
 
 struct LongitudinalLimits {
@@ -96,8 +127,62 @@ class SafetyModel {
     ts_steer_req_mismatch_last_us_ = 0;
     valid_steer_req_count_ = 0;
     invalid_steer_req_count_ = 0;
-    torque_driver_ = {};
-    torque_meas_ = {};
+    desired_angle_last_ = 0;
+    safety_rx_checks_invalid_ = false;
+    reset_sample(torque_driver_);
+    reset_sample(torque_meas_);
+    reset_sample(angle_meas_);
+    reset_sample(vehicle_speed_);
+  }
+
+  // Exact stock panda/board/safety.h::to_signed / update_sample / reset_sample / interpolate / ROUND
+  static constexpr int to_signed(int d, int bits) noexcept {
+    if (d >= (1 << std::max(bits - 1, 0))) {
+      return d - (1 << std::max(bits, 0));
+    }
+    return d;
+  }
+
+  static constexpr void update_sample(SampleT& sample, int sample_new) noexcept {
+    for (int i = kMaxSampleVals - 1; i > 0; --i) {
+      sample.values[i] = sample.values[i - 1];
+    }
+    sample.values[0] = sample_new;
+    sample.min = sample.values[0];
+    sample.max = sample.values[0];
+    for (int i = 1; i < kMaxSampleVals; ++i) {
+      if (sample.values[i] < sample.min) sample.min = sample.values[i];
+      if (sample.values[i] > sample.max) sample.max = sample.values[i];
+    }
+  }
+
+  static constexpr void reset_sample(SampleT& sample) noexcept {
+    for (int i = 0; i < kMaxSampleVals; ++i) sample.values[i] = 0;
+    update_sample(sample, 0);
+  }
+
+  static constexpr float interpolate(const LookupT& xy, float x) noexcept {
+    constexpr int size = 3;
+    float ret = xy.y[size - 1];
+    if (x <= xy.x[0]) {
+      ret = xy.y[0];
+    } else {
+      for (int i = 0; i < size - 1; ++i) {
+        if (x < xy.x[i + 1]) {
+          const float x0 = xy.x[i];
+          const float y0 = xy.y[i];
+          const float dx = std::max(xy.x[i + 1] - x0, 0.0001f);
+          const float dy = xy.y[i + 1] - y0;
+          ret = (dy * (x - x0) / dx) + y0;
+          break;
+        }
+      }
+    }
+    return ret;
+  }
+
+  static constexpr int round_c(float val) noexcept {
+    return static_cast<int>(val + ((val > 0.0f) ? 0.5f : -0.5f));
   }
 
   void set_vehicle_hooks(SafetyMode mode, VehicleSafetyHooks* hooks) noexcept {
@@ -223,6 +308,69 @@ class SafetyModel {
     return violation;
   }
 
+  // Exact stock panda/board/safety.h::steer_angle_cmd_checks
+  bool steer_angle_cmd_checks(int desired_angle, bool steer_control_enabled, const SteeringLimits& limits) noexcept {
+    bool violation = false;
+    if (controls_allowed_ && steer_control_enabled) {
+      const float spd_min = static_cast<float>(vehicle_speed_.min / kVehicleSpeedFactor) - 1.0f;
+      const int delta_angle_up = static_cast<int>(interpolate(limits.angle_rate_up_lookup, spd_min) * limits.angle_deg_to_can + 1.0f);
+      const int delta_angle_down = static_cast<int>(interpolate(limits.angle_rate_down_lookup, spd_min) * limits.angle_deg_to_can + 1.0f);
+
+      int highest_desired_angle = desired_angle_last_ + ((desired_angle_last_ > 0) ? delta_angle_up : delta_angle_down);
+      int lowest_desired_angle = desired_angle_last_ - ((desired_angle_last_ >= 0) ? delta_angle_down : delta_angle_up);
+
+      if (limits.enforce_angle_error &&
+          ((vehicle_speed_.values[0] / kVehicleSpeedFactor) > limits.angle_error_min_speed)) {
+        const float spd_max = static_cast<float>(vehicle_speed_.max / kVehicleSpeedFactor) + 1.0f;
+        const int delta_angle_up_lower = static_cast<int>(interpolate(limits.angle_rate_up_lookup, spd_max) * limits.angle_deg_to_can);
+        const int delta_angle_down_lower = static_cast<int>(interpolate(limits.angle_rate_down_lookup, spd_max) * limits.angle_deg_to_can);
+
+        const int highest_desired_angle_lower = desired_angle_last_ + ((desired_angle_last_ > 0) ? delta_angle_up_lower : delta_angle_down_lower);
+        const int lowest_desired_angle_lower = desired_angle_last_ - ((desired_angle_last_ >= 0) ? delta_angle_down_lower : delta_angle_up_lower);
+
+        lowest_desired_angle = std::min(std::max(lowest_desired_angle, angle_meas_.min - limits.max_angle_error - 1), highest_desired_angle_lower);
+        highest_desired_angle = std::max(std::min(highest_desired_angle, angle_meas_.max + limits.max_angle_error + 1), lowest_desired_angle_lower);
+
+        lowest_desired_angle = std::clamp(lowest_desired_angle, -limits.max_steer, limits.max_steer);
+        highest_desired_angle = std::clamp(highest_desired_angle, -limits.max_steer, limits.max_steer);
+      }
+      violation |= max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
+    }
+    desired_angle_last_ = desired_angle;
+
+    if (!steer_control_enabled) {
+      violation |= (limits.inactive_angle_is_zero ? (desired_angle != 0)
+                                                  : max_limit_check(desired_angle, angle_meas_.max + 1, angle_meas_.min - 1));
+    }
+    violation |= (!controls_allowed_) && steer_control_enabled;
+    return violation;
+  }
+
+  // Exact stock panda/board/safety.h::safety_tick RX freshness & counter watchdog
+  bool safety_tick(RxCheck* checks, int len, uint32_t now_us) noexcept {
+    bool rx_checks_invalid = false;
+    for (int i = 0; i < len; ++i) {
+      auto& c = checks[i];
+      const uint32_t elapsed = now_us - c.last_timestamp_us;
+      c.lagging = !c.msg_seen || (c.expected_timestep_us > 0 && elapsed > c.expected_timestep_us * kMaxMissedMsgs);
+      if (c.lagging || !c.valid_checksum || c.wrong_counters >= kMaxWrongCounters) {
+        rx_checks_invalid = true;
+      }
+    }
+    safety_rx_checks_invalid_ = rx_checks_invalid;
+    if (rx_checks_invalid) {
+      controls_allowed_ = false;
+    }
+    return !rx_checks_invalid;
+  }
+
+  bool rx_checks_invalid() const noexcept { return safety_rx_checks_invalid_; }
+
+  void update_angle_and_speed_samples(int angle_can, double v_ego_ms) noexcept {
+    update_sample(angle_meas_, angle_can);
+    update_sample(vehicle_speed_, round_c(static_cast<float>(v_ego_ms * kVehicleSpeedFactor)));
+  }
+
   // Exact stock panda/board/safety.h::generic_rx_checks (pedal/cruise/fault state updates)
   void update_vehicle_state(bool cruise_engaged, bool gas_pressed, bool brake_pressed, bool vehicle_moving) noexcept {
     // Rising edge of cruise engages controls_allowed (only if non-silent & no relay fault)
@@ -298,8 +446,12 @@ class SafetyModel {
   uint32_t ts_steer_req_mismatch_last_us_ = 0;
   int valid_steer_req_count_ = 0;
   int invalid_steer_req_count_ = 0;
+  int desired_angle_last_ = 0;
+  bool safety_rx_checks_invalid_ = false;
   SampleT torque_driver_{};
   SampleT torque_meas_{};
+  SampleT angle_meas_{};
+  SampleT vehicle_speed_{};
 };
 
 }  // namespace lp

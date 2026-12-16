@@ -9,8 +9,11 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <string>
+#include <unordered_map>
 
+#include "params_store.hpp"
 #include "service_bus.hpp"
 
 namespace lp {
@@ -52,7 +55,9 @@ class ThermalMonitor {
  public:
   static constexpr double kDt = 0.5;          // 2 Hz (DT_TRML)
   static constexpr double kTempTau = 5.0;     // TEMP_TAU
-  static constexpr double kOffroadDangerTemp = 70.0;  // OFFROAD_DANGER_TEMP (non-TICI)
+  static constexpr double kCurrentTau = 15.0; // CURRENT_TAU
+  static constexpr double kDisconnectTimeout = 5.0;  // DISCONNECT_TIMEOUT
+  static constexpr double kOffroadDangerTemp = 70.0; // OFFROAD_DANGER_TEMP (non-TICI)
 
   struct ThermalBand {
     bool has_min;
@@ -193,6 +198,126 @@ class ThermalMonitor {
   FirstOrderFilter all_temp_filter_;
   ThermalStatus status_ = ThermalStatus::Green;
   double last_max_temp_c_ = 35.0;
+};
+
+// ---------------------------------------------------------------------------
+// Exact C++23 port of stock selfdrive/thermald/power_monitoring.py
+// ---------------------------------------------------------------------------
+class PowerMonitoring {
+ public:
+  static constexpr double kCarVoltageLowPassK = 0.091;  // non-TICI (5s tau)
+  static constexpr double kCarBatteryCapacityUwh = 30e6;
+  static constexpr double kCarChargingRateW = 45.0;
+  static constexpr double kVbattPauseCharging = 11.8;
+  static constexpr double kVbattInstantPauseCharging = 7.0;
+  static constexpr double kMaxTimeOffroadS = 30.0 * 3600.0;
+  static constexpr double kMinOnTimeS = 3600.0;
+  static constexpr double kDelayShutdownTimeS = 300.0;
+  static constexpr double kVoltageShutdownMinOffroadTimeS = 60.0;
+
+  explicit PowerMonitoring(double initial_capacity_uwh = 0.0) noexcept {
+    car_battery_capacity_uwh_ = std::max(kCarBatteryCapacityUwh / 10.0, initial_capacity_uwh);
+  }
+
+  void calculate(std::optional<double> voltage_mv,
+                 bool ignition,
+                 double now_s,
+                 double current_power_w = 0.0) noexcept {
+    if (!voltage_mv.has_value()) {
+      has_last_measurement_ = false;
+      power_used_uwh_ = 0.0;
+      return;
+    }
+
+    car_voltage_instant_mv_ = *voltage_mv;
+    car_voltage_mv_ = (*voltage_mv * kCarVoltageLowPassK) + (car_voltage_mv_ * (1.0 - kCarVoltageLowPassK));
+
+    car_battery_capacity_uwh_ = std::clamp(car_battery_capacity_uwh_, 0.0, kCarBatteryCapacityUwh);
+
+    if (!has_last_measurement_) {
+      last_measurement_time_s_ = now_s;
+      has_last_measurement_ = true;
+      return;
+    }
+
+    if (ignition) {
+      power_used_uwh_ = 0.0;
+      const double integration_time_h = (now_s - last_measurement_time_s_) / 3600.0;
+      if (integration_time_h >= 0.0) {
+        car_battery_capacity_uwh_ += (kCarChargingRateW * 1e6 * integration_time_h);
+        last_measurement_time_s_ = now_s;
+      }
+    } else {
+      perform_integration(now_s, current_power_w);
+    }
+  }
+
+  void perform_integration(double t_s, double current_power_w) noexcept {
+    if (!has_last_measurement_) return;
+    const double integration_time_h = (t_s - last_measurement_time_s_) / 3600.0;
+    const double power_used = (current_power_w * 1e6) * integration_time_h;
+    power_used_uwh_ += power_used;
+    car_battery_capacity_uwh_ -= power_used;
+    last_measurement_time_s_ = t_s;
+  }
+
+  int64_t get_power_used() const noexcept { return static_cast<int64_t>(power_used_uwh_); }
+  int64_t get_car_battery_capacity() const noexcept { return static_cast<int64_t>(car_battery_capacity_uwh_); }
+  double car_voltage_mv() const noexcept { return car_voltage_mv_; }
+
+  bool should_shutdown(bool ignition,
+                       bool in_car,
+                       std::optional<double> offroad_timestamp_s,
+                       bool started_seen,
+                       double now_s,
+                       bool disable_power_down = false,
+                       bool force_power_down = false) const noexcept {
+    if (!offroad_timestamp_s.has_value()) return false;
+    const double offroad_time = now_s - *offroad_timestamp_s;
+    const bool low_voltage_shutdown =
+        (car_voltage_mv_ < (kVbattPauseCharging * 1e3)) &&
+        (car_voltage_instant_mv_ > (kVbattInstantPauseCharging * 1e3)) &&
+        (offroad_time > kVoltageShutdownMinOffroadTimeS);
+    bool shutdown = false;
+    shutdown |= (offroad_time > kMaxTimeOffroadS);
+    shutdown |= low_voltage_shutdown;
+    shutdown |= (car_battery_capacity_uwh_ <= 0.0);
+    shutdown &= !ignition;
+    shutdown &= !disable_power_down;
+    shutdown &= in_car;
+    shutdown &= (offroad_time > kDelayShutdownTimeS);
+    shutdown |= force_power_down;
+    shutdown &= (started_seen || (now_s > kMinOnTimeS));
+    return shutdown;
+  }
+
+ private:
+  bool has_last_measurement_ = false;
+  double last_measurement_time_s_ = 0.0;
+  double power_used_uwh_ = 0.0;
+  double car_voltage_mv_ = 12e3;
+  double car_voltage_instant_mv_ = 12e3;
+  double car_battery_capacity_uwh_ = kCarBatteryCapacityUwh / 10.0;
+};
+
+class OffroadAlertTracker {
+ public:
+  void set_offroad_alert_if_changed(const std::string& alert_key,
+                                    bool show_alert,
+                                    const std::string& extra_text,
+                                    ParamsStore& params) {
+    auto it = prev_state_.find(alert_key);
+    if (it != prev_state_.end() && it->second == show_alert) return;
+    prev_state_[alert_key] = show_alert;
+    if (show_alert) {
+      params.put(alert_key, extra_text.empty() ? "1" : extra_text);
+    } else {
+      params.remove(alert_key);
+    }
+  }
+
+ private:
+  std::unordered_map<std::string, bool> prev_state_;
 };
 
 }  // namespace lp

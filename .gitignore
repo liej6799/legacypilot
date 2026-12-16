@@ -29,6 +29,7 @@ a.out
 *.os-*
 *.so
 *.a
+!android_native/third_party/acados_arm64/lib/*.a
 *.clb
 *.class
 *.pyxbldc

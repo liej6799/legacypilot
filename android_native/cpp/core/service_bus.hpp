@@ -200,6 +200,15 @@ struct LongitudinalPlanMsg {
   bool valid = false;
 };
 
+struct UiPlanMsg {
+  uint64_t frame_id = 0;
+  std::array<float, kTrajectorySize> pos_x{};
+  std::array<float, kTrajectorySize> pos_y{};
+  std::array<float, kTrajectorySize> pos_z{};
+  std::array<float, kTrajectorySize> accel{};
+  bool valid = false;
+};
+
 struct ControlsStateMsg {
   ControlsState state = ControlsState::Disabled;
   bool enabled = false;
@@ -237,9 +246,62 @@ struct DeviceStateMsg {
 
 struct ImuSensorMsg {
   Vec3d gyro_rad_s{};
+  Vec3d gyro_uncal_rad_s{};
+  Vec3d gyro_bias_rad_s{};
   Vec3d accel_m_s2{};
+  Vec3d mag_uT{};
   int64_t sensor_ts_ns = 0;
+  int64_t mono_ts_ns = 0;
+  bool has_gyro_uncal = false;
+  bool has_mag = false;
   bool valid = false;
+};
+
+struct LiveLocationKalmanMsg {
+  enum class Status : int { Uninitialized = 0, Uncalibrated = 1, Valid = 2 };
+  Status status = Status::Uninitialized;
+  Vec3d position_geodetic{};
+  Vec3d position_ecef{};
+  Vec3d position_ecef_std{};
+  Vec3d velocity_ecef{};
+  Vec3d velocity_device{};
+  Vec3d velocity_calib{};
+  Vec3d acceleration_device{};
+  Vec3d acceleration_calib{};
+  Vec3d orientation_ecef{};
+  Vec3d orientation_ned{};
+  Vec3d orientation_ned_std{};
+  Vec3d calibrated_orientation_ned{};
+  Vec3d angular_velocity_device{};
+  Vec3d angular_velocity_calib{};
+  Vec3d angular_velocity_calib_std{};
+  bool angular_velocity_calib_valid = false;
+  bool posenet_ok = true;
+  bool device_stable = true;
+  bool excessive_resets = false;
+  bool sensors_ok = true;
+  bool inputs_ok = true;
+  bool gps_ok = false;
+  double time_since_reset = 0.0;
+  bool valid = false;
+};
+
+struct LiveParametersMsg {
+  bool valid = false;
+  bool sensor_valid = false;
+  bool posenet_valid = false;
+  double gyro_bias = 0.0;
+  double angle_offset_deg = 0.0;
+  double angle_offset_average_deg = 0.0;
+  double angle_offset_fast_std = 0.0;
+  double angle_offset_average_std = 0.0;
+  double stiffness_factor = 1.0;
+  double stiffness_factor_std = 0.0;
+  double steer_ratio = 15.0;
+  double steer_ratio_std = 0.0;
+  double roll = 0.0;
+  double roll_std = 0.0;
+  double filter_state_std = 0.0;
 };
 
 struct ManagedProcessStatus {
@@ -250,6 +312,22 @@ struct ManagedProcessStatus {
   uint32_t restarts = 0;
   double hz = 0.0;
   int64_t last_heartbeat_age_ms = 0;
+};
+
+struct LiveTorqueParametersMsg {
+  int version = 1;
+  bool use_params = false;
+  bool live_valid = false;
+  double lat_accel_factor_raw = 0.0;
+  double lat_accel_offset_raw = 0.0;
+  double friction_coeff_raw = 0.0;
+  double lat_accel_factor_filtered = 0.0;
+  double lat_accel_offset_filtered = 0.0;
+  double friction_coeff_filtered = 0.0;
+  int total_bucket_points = 0;
+  double decay = 50.0;
+  double max_resets = 0.0;
+  bool valid = false;
 };
 
 struct ManagerStateMsg {
@@ -346,9 +424,13 @@ struct ServiceBus {
   TopicChannel<RadarStateMsg> radar_state;
   TopicChannel<LateralPlanMsg> lateral_plan;
   TopicChannel<LongitudinalPlanMsg> longitudinal_plan;
+  TopicChannel<UiPlanMsg> ui_plan;
   TopicChannel<ControlsStateMsg> controls_state;
   TopicChannel<DeviceStateMsg> device_state;
   TopicChannel<ImuSensorMsg> imu_sensor;
+  TopicChannel<LiveLocationKalmanMsg> live_location_kalman;
+  TopicChannel<LiveParametersMsg> live_parameters;
+  TopicChannel<LiveTorqueParametersMsg> live_torque_parameters;
   TopicChannel<ManagerStateMsg> manager_state;
 
   void wake_all() {
@@ -360,9 +442,13 @@ struct ServiceBus {
     radar_state.wake_all();
     lateral_plan.wake_all();
     longitudinal_plan.wake_all();
+    ui_plan.wake_all();
     controls_state.wake_all();
     device_state.wake_all();
     imu_sensor.wake_all();
+    live_location_kalman.wake_all();
+    live_parameters.wake_all();
+    live_torque_parameters.wake_all();
     manager_state.wake_all();
   }
 };

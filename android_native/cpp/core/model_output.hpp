@@ -42,6 +42,18 @@ inline float sigmoidf(float x) noexcept {
   return 1.0f / (1.0f + std::exp(-x));
 }
 
+inline void softmaxf(const float* in, float* out, size_t n) noexcept {
+  float max_v = in[0];
+  for (size_t i = 1; i < n; ++i) max_v = std::max(max_v, in[i]);
+  float sum = 0.0f;
+  for (size_t i = 0; i < n; ++i) {
+    out[i] = std::exp(in[i] - max_v);
+    sum += out[i];
+  }
+  const float inv = (sum > 0.0f) ? (1.0f / sum) : 0.0f;
+  for (size_t i = 0; i < n; ++i) out[i] *= inv;
+}
+
 // ---------------------------------------------------------------------------
 // Exact binary layout matching stock selfdrive/legacy_modeld/models/driving.h
 // ---------------------------------------------------------------------------
@@ -236,6 +248,19 @@ struct ParsedLine3D {
   std::array<float, kTrajectorySize> z{};
 };
 
+struct ParsedLeadV3 {
+  float prob = 0.0f;
+  float prob_time = 0.0f;
+  std::array<float, kLeadTrajLen> x{};
+  std::array<float, kLeadTrajLen> y{};
+  std::array<float, kLeadTrajLen> v{};
+  std::array<float, kLeadTrajLen> a{};
+  std::array<float, kLeadTrajLen> x_std{};
+  std::array<float, kLeadTrajLen> y_std{};
+  std::array<float, kLeadTrajLen> v_std{};
+  std::array<float, kLeadTrajLen> a_std{};
+};
+
 struct ParsedDrivingOutput {
   std::array<ParsedLine3D, 4> lane_lines{};  // [0]=left_far, [1]=left_near, [2]=right_near, [3]=right_far
   std::array<float, 4> lane_line_probs{};
@@ -245,15 +270,26 @@ struct ParsedDrivingOutput {
   std::array<float, 2> road_edge_stds{};
 
   ParsedLine3D path{};
+  ParsedLine3D velocity{};
+  ParsedLine3D acceleration{};
+  ParsedLine3D orientation{};
+  ParsedLine3D orientation_rate{};
   float max_draw_distance = kMaxDrawDistance;
 
-  // Pose / odometry (used by LiveCalibrator)
+  // Meta (desire state softmax & engaged prob)
+  std::array<float, kDesireLen> desire_state{};
+  float engaged_prob = 0.0f;
+
+  // Pose / odometry (used by LiveCalibrator & get_speed_error)
   std::array<float, 3> pose_trans{};
   std::array<float, 3> pose_rot{};
   std::array<float, 3> pose_trans_std{};
   std::array<float, 3> pose_rot_std{};
 
-  // Lead 0 (t = 0s)
+  // Full leadsV3 (t = 0s, 2s) with mean & exp(std)
+  std::array<ParsedLeadV3, 2> leads_v3{};
+
+  // Convenience Lead 0 (t = 0s)
   float lead_prob = 0.0f;
   float lead_x = 0.0f;
   float lead_y = 0.0f;
@@ -278,6 +314,22 @@ inline ParsedDrivingOutput parse_model_output(std::span<const float, kNetOutputS
     out.path.x[i] = best_plan.mean[i].position.x;
     out.path.y[i] = best_plan.mean[i].position.y;
     out.path.z[i] = best_plan.mean[i].position.z;
+
+    out.velocity.x[i] = best_plan.mean[i].velocity.x;
+    out.velocity.y[i] = best_plan.mean[i].velocity.y;
+    out.velocity.z[i] = best_plan.mean[i].velocity.z;
+
+    out.acceleration.x[i] = best_plan.mean[i].acceleration.x;
+    out.acceleration.y[i] = best_plan.mean[i].acceleration.y;
+    out.acceleration.z[i] = best_plan.mean[i].acceleration.z;
+
+    out.orientation.x[i] = best_plan.mean[i].rotation.x;
+    out.orientation.y[i] = best_plan.mean[i].rotation.y;
+    out.orientation.z[i] = best_plan.mean[i].rotation.z;
+
+    out.orientation_rate.x[i] = best_plan.mean[i].rotation_rate.x;
+    out.orientation_rate.y[i] = best_plan.mean[i].rotation_rate.y;
+    out.orientation_rate.z[i] = best_plan.mean[i].rotation_rate.z;
 
     out.lane_lines[0].x[i] = kXIdxsFloat[i];
     out.lane_lines[0].y[i] = m.lane_lines.mean.left_far[i].y;
@@ -323,16 +375,35 @@ inline ParsedDrivingOutput parse_model_output(std::span<const float, kNetOutputS
 
   out.max_draw_distance = std::clamp(out.path.x[kTrajectorySize - 1], kMinDrawDistance, kMaxDrawDistance);
 
+  softmaxf(m.meta.desire_state_prob.array.data(), out.desire_state.data(), kDesireLen);
+  out.engaged_prob = sigmoidf(m.meta.engaged_prob);
+
   out.pose_trans = {m.pose.velocity_mean.x, m.pose.velocity_mean.y, m.pose.velocity_mean.z};
   out.pose_rot = {m.pose.rotation_mean.x, m.pose.rotation_mean.y, m.pose.rotation_mean.z};
   out.pose_trans_std = {std::exp(m.pose.velocity_std.x), std::exp(m.pose.velocity_std.y), std::exp(m.pose.velocity_std.z)};
   out.pose_rot_std = {std::exp(m.pose.rotation_std.x), std::exp(m.pose.rotation_std.y), std::exp(m.pose.rotation_std.z)};
 
-  const auto& lead0 = m.leads.get_best_prediction(0);
-  out.lead_prob = sigmoidf(m.leads.prob[0]);
-  out.lead_x = lead0.mean[0].x;
-  out.lead_y = lead0.mean[0].y;
-  out.lead_v = lead0.mean[0].velocity;
+  static constexpr float kLeadProbTimes[2] = {0.0f, 2.0f};
+  for (int t_idx = 0; t_idx < 2; ++t_idx) {
+    const auto& bp = m.leads.get_best_prediction(t_idx);
+    auto& ld = out.leads_v3[t_idx];
+    ld.prob = sigmoidf(m.leads.prob[t_idx]);
+    ld.prob_time = kLeadProbTimes[t_idx];
+    for (int i = 0; i < kLeadTrajLen; ++i) {
+      ld.x[i] = bp.mean[i].x;
+      ld.y[i] = bp.mean[i].y;
+      ld.v[i] = bp.mean[i].velocity;
+      ld.a[i] = bp.mean[i].acceleration;
+      ld.x_std[i] = std::exp(bp.std[i].x);
+      ld.y_std[i] = std::exp(bp.std[i].y);
+      ld.v_std[i] = std::exp(bp.std[i].velocity);
+      ld.a_std[i] = std::exp(bp.std[i].acceleration);
+    }
+  }
+  out.lead_prob = out.leads_v3[0].prob;
+  out.lead_x = out.leads_v3[0].x[0];
+  out.lead_y = out.leads_v3[0].y[0];
+  out.lead_v = out.leads_v3[0].v[0];
 
   return out;
 }
