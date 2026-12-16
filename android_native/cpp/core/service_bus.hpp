@@ -1,0 +1,408 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <ctime>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "camera_math.hpp"
+#include "live_calibration.hpp"
+#include "model_output.hpp"
+
+namespace lp {
+
+inline int64_t monotonic_time_ns() noexcept {
+  struct timespec ts {};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
+
+// ---------------------------------------------------------------------------
+// Stock cereal message equivalents (zero-copy typed structs, ZERO Cap'n Proto/Python overhead)
+// ---------------------------------------------------------------------------
+
+enum class ThermalStatus : int {
+  Green = 0,
+  Yellow = 1,
+  Red = 2,
+  Danger = 3,
+};
+
+enum class AlertStatus : int {
+  Normal = 0,
+  UserPrompt = 1,
+  Critical = 2,
+};
+
+enum class AlertSize : int {
+  None = 0,
+  Small = 1,
+  Mid = 2,
+  Full = 3,
+};
+
+enum class LaneChangeState : int {
+  Off = 0,
+  PreLaneChange = 1,
+  LaneChangeStarting = 2,
+  LaneChangeFinishing = 3,
+};
+
+enum class LaneChangeDirection : int {
+  None = 0,
+  Left = 1,
+  Right = 2,
+};
+
+enum class Desire : int {
+  None = 0,
+  TurnLeft = 1,
+  TurnRight = 2,
+  LaneChangeLeft = 3,
+  LaneChangeRight = 4,
+  KeepLeft = 5,
+  KeepRight = 6,
+};
+
+enum class LongitudinalPersonality : int {
+  Aggressive = 0,
+  Standard = 1,
+  Relaxed = 2,
+};
+
+enum class ControlsState : int {
+  Disabled = 0,
+  PreEnabled = 1,
+  Enabled = 2,
+  SoftDisabling = 3,
+  Overriding = 4,
+};
+
+inline constexpr const char* controls_state_name(ControlsState s) noexcept {
+  switch (s) {
+    case ControlsState::Disabled: return "DISABLED";
+    case ControlsState::PreEnabled: return "PRE_ENABLED";
+    case ControlsState::Enabled: return "ENABLED";
+    case ControlsState::SoftDisabling: return "SOFT_DISABLING";
+    case ControlsState::Overriding: return "OVERRIDING";
+  }
+  return "DISABLED";
+}
+
+struct RoadCameraStateMsg {
+  uint64_t frame_id = 0;
+  int64_t timestamp_eof_ns = 0;
+  int width = 0;
+  int height = 0;
+  int actual_fps = 20;
+  uint64_t dropped_frames = 0;
+  Mat3 intrinsics = kEonFcamIntrinsics;
+};
+
+struct ModelV2Msg {
+  uint64_t frame_id = 0;
+  int64_t timestamp_eof_ns = 0;
+  double preprocess_ms = 0.0;
+  double inference_ms = 0.0;
+  ParsedDrivingOutput out{};
+  const char* zero_copy_mode = "ZC-EGL-IMG-CL";
+  bool valid = false;
+};
+
+struct CameraOdometryMsg {
+  uint64_t frame_id = 0;
+  int64_t timestamp_eof_ns = 0;
+  Vec3d trans{};
+  Vec3d rot{};
+  Vec3d trans_std{};
+  Vec3d rot_std{};
+  bool valid = false;
+};
+
+struct LiveCalibrationMsg {
+  LiveCalibrator::Snapshot snap{};
+  bool valid = false;
+};
+
+struct CarStateMsg {
+  double v_ego = 0.0;
+  double a_ego = 0.0;
+  double steering_angle_deg = 0.0;
+  double steering_torque = 0.0;
+  bool steering_pressed = false;
+  bool left_blinker = false;
+  bool right_blinker = false;
+  bool left_blindspot = false;
+  bool right_blindspot = false;
+  bool standstill = true;
+  bool gas_pressed = false;
+  bool brake_pressed = false;
+  bool cruise_available = false;
+  bool cruise_enabled = false;
+  double cruise_speed_ms = 0.0;
+  bool panda_connected = false;
+  bool can_valid = false;
+};
+
+struct LeadData {
+  double d_rel = 0.0;
+  double y_rel = 0.0;
+  double v_rel = 0.0;
+  double v_lead = 0.0;
+  double v_lead_k = 0.0;
+  double a_lead_k = 0.0;
+  double a_lead_tau = 1.5;
+  double model_prob = 0.0;
+  bool status = false;
+  bool fcw = false;
+  bool radar = false;
+  int radar_track_id = -1;
+};
+
+struct RadarStateMsg {
+  int64_t md_mono_time_ns = 0;
+  int64_t car_state_mono_time_ns = 0;
+  LeadData lead_one{};
+  LeadData lead_two{};
+  bool valid = false;
+};
+
+inline constexpr int kControlN = 17;
+
+struct LateralPlanMsg {
+  int64_t model_mono_time_ns = 0;
+  std::array<float, kTrajectorySize> d_path_points{};
+  std::array<float, kControlN> psis{};
+  std::array<float, kControlN> curvatures{};
+  std::array<float, kControlN> curvature_rates{};
+  Desire desire = Desire::None;
+  LaneChangeState lane_change_state = LaneChangeState::Off;
+  LaneChangeDirection lane_change_direction = LaneChangeDirection::None;
+  bool mpc_solution_valid = false;
+  double solver_exec_time_s = 0.0;
+  bool valid = false;
+};
+
+struct LongitudinalPlanMsg {
+  int64_t model_mono_time_ns = 0;
+  std::array<float, kControlN> speeds{};
+  std::array<float, kControlN> accels{};
+  std::array<float, kControlN> jerks{};
+  bool has_lead = false;
+  bool fcw = false;
+  LongitudinalPersonality personality = LongitudinalPersonality::Standard;
+  double solver_exec_time_s = 0.0;
+  const char* source = "cruise";  // "cruise", "lead0", "e2e"
+  bool valid = false;
+};
+
+struct ControlsStateMsg {
+  ControlsState state = ControlsState::Disabled;
+  bool enabled = false;
+  bool active = false;
+  bool engageable = false;
+  bool controls_allowed = false;
+  bool core_services_healthy = true;
+  bool experimental_mode = false;
+  bool force_decel = false;
+  uint32_t active_events_mask = 0;
+  double soft_disable_timer_s = 0.0;
+  double v_cruise_kph = 255.0;  // V_CRUISE_UNSET
+  double curvature = 0.0;
+  AlertStatus alert_status = AlertStatus::Normal;
+  AlertSize alert_size = AlertSize::None;
+  std::string alert_text1;
+  std::string alert_text2;
+  std::string safety_mode_name = "NO_OUTPUT (Blank Vehicle)";
+  std::string fault_summary = "OK";
+  bool valid = false;
+};
+
+struct DeviceStateMsg {
+  bool started = true;
+  ThermalStatus thermal_status = ThermalStatus::Green;
+  double max_temp_c = 35.0;
+  double cpu_temp_c = 35.0;
+  double gpu_temp_c = 35.0;
+  double battery_temp_c = 35.0;
+  int battery_percent = 100;
+  double free_space_percent = 50.0;
+  double memory_usage_percent = 30.0;
+  bool usb_online = true;
+};
+
+struct ImuSensorMsg {
+  Vec3d gyro_rad_s{};
+  Vec3d accel_m_s2{};
+  int64_t sensor_ts_ns = 0;
+  bool valid = false;
+};
+
+struct ManagedProcessStatus {
+  std::string name;
+  bool running = false;
+  bool should_be_running = false;
+  bool watchdog_ok = true;
+  uint32_t restarts = 0;
+  double hz = 0.0;
+  int64_t last_heartbeat_age_ms = 0;
+};
+
+struct ManagerStateMsg {
+  std::vector<ManagedProcessStatus> processes;
+  bool all_critical_running = true;
+};
+
+// ---------------------------------------------------------------------------
+// Thread-Safe Typed Pub/Sub Channel (replaces ZMQ/msgq SubMaster/PubMaster)
+// ---------------------------------------------------------------------------
+template <typename T>
+class TopicChannel {
+ public:
+  void publish(const T& msg) {
+    const int64_t now = monotonic_time_ns();
+    {
+      std::lock_guard lk(mtx_);
+      data_ = msg;
+      if (last_pub_ns_ > 0 && now > last_pub_ns_) {
+        const double inst_hz = 1e9 / static_cast<double>(now - last_pub_ns_);
+        ema_hz_ = (ema_hz_ <= 0.0) ? inst_hz : (0.85 * ema_hz_ + 0.15 * inst_hz);
+      }
+      last_pub_ns_ = now;
+      ++seq_;
+    }
+    cv_.notify_all();
+  }
+
+  // Non-blocking snapshot; returns false if never published.
+  bool latest(T& out, uint64_t* out_seq = nullptr, int64_t* out_ts_ns = nullptr) const {
+    std::lock_guard lk(mtx_);
+    if (seq_ == 0) return false;
+    out = data_;
+    if (out_seq) *out_seq = seq_;
+    if (out_ts_ns) *out_ts_ns = last_pub_ns_;
+    return true;
+  }
+
+  // Blocks until seq > last_seq or timeout_ms elapses or stop_flag becomes false.
+  bool wait_next(uint64_t& last_seq, T& out, int timeout_ms, const std::atomic<bool>& running) const {
+    std::unique_lock lk(mtx_);
+    if (seq_ <= last_seq && timeout_ms > 0) {
+      cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] {
+        return seq_ > last_seq || !running.load(std::memory_order_acquire);
+      });
+    }
+    if (seq_ <= last_seq) return false;
+    last_seq = seq_;
+    out = data_;
+    return true;
+  }
+
+  void wake_all() { cv_.notify_all(); }
+
+  bool is_alive(int64_t max_age_ms = 1000) const noexcept {
+    std::lock_guard lk(mtx_);
+    if (seq_ == 0) return false;
+    return (monotonic_time_ns() - last_pub_ns_) <= max_age_ms * 1000000LL;
+  }
+
+  uint64_t sequence() const noexcept {
+    std::lock_guard lk(mtx_);
+    return seq_;
+  }
+
+  int64_t last_timestamp_ns() const noexcept {
+    std::lock_guard lk(mtx_);
+    return last_pub_ns_;
+  }
+
+  double measured_hz() const noexcept {
+    std::lock_guard lk(mtx_);
+    if (seq_ == 0) return 0.0;
+    if ((monotonic_time_ns() - last_pub_ns_) > 2000000000LL) return 0.0;
+    return ema_hz_;
+  }
+
+ private:
+  mutable std::mutex mtx_;
+  mutable std::condition_variable cv_;
+  T data_{};
+  uint64_t seq_ = 0;
+  int64_t last_pub_ns_ = 0;
+  double ema_hz_ = 0.0;
+};
+
+// Central in-process message bus matching cereal/services.py
+struct ServiceBus {
+  TopicChannel<RoadCameraStateMsg> road_camera_state;
+  TopicChannel<ModelV2Msg> model_v2;
+  TopicChannel<CameraOdometryMsg> camera_odometry;
+  TopicChannel<LiveCalibrationMsg> live_calibration;
+  TopicChannel<CarStateMsg> car_state;
+  TopicChannel<RadarStateMsg> radar_state;
+  TopicChannel<LateralPlanMsg> lateral_plan;
+  TopicChannel<LongitudinalPlanMsg> longitudinal_plan;
+  TopicChannel<ControlsStateMsg> controls_state;
+  TopicChannel<DeviceStateMsg> device_state;
+  TopicChannel<ImuSensorMsg> imu_sensor;
+  TopicChannel<ManagerStateMsg> manager_state;
+
+  void wake_all() {
+    road_camera_state.wake_all();
+    model_v2.wake_all();
+    camera_odometry.wake_all();
+    live_calibration.wake_all();
+    car_state.wake_all();
+    radar_state.wake_all();
+    lateral_plan.wake_all();
+    longitudinal_plan.wake_all();
+    controls_state.wake_all();
+    device_state.wake_all();
+    imu_sensor.wake_all();
+    manager_state.wake_all();
+  }
+};
+
+// Deterministic snapshot of core service liveness & publish frequencies
+// (mirrors cereal SubMaster.alive / SubMaster.freq_ok / SubMaster.valid in controlsd.py)
+struct ServiceHealthSnapshot {
+  bool camera_alive = true;
+  double camera_hz = 20.0;
+  bool model_alive = true;
+  double model_hz = 20.0;
+  bool calibration_alive = true;
+  bool radar_alive = true;
+  double radar_hz = 20.0;
+  bool lateral_plan_alive = true;
+  double lateral_plan_hz = 20.0;
+  bool longitudinal_plan_alive = true;
+  double longitudinal_plan_hz = 20.0;
+  bool device_state_alive = true;
+  bool imu_alive = true;
+  bool intrinsic_calib_active = false;
+
+  static ServiceHealthSnapshot capture(const ServiceBus& bus, bool intr_calib_active = false) noexcept {
+    ServiceHealthSnapshot h{};
+    h.intrinsic_calib_active = intr_calib_active;
+    h.camera_alive = bus.road_camera_state.is_alive(1000);
+    h.camera_hz = bus.road_camera_state.measured_hz();
+    h.model_alive = bus.model_v2.is_alive(1000);
+    h.model_hz = bus.model_v2.measured_hz();
+    h.calibration_alive = bus.live_calibration.is_alive(3000);
+    h.radar_alive = bus.radar_state.is_alive(1000);
+    h.radar_hz = bus.radar_state.measured_hz();
+    h.lateral_plan_alive = bus.lateral_plan.is_alive(1000);
+    h.lateral_plan_hz = bus.lateral_plan.measured_hz();
+    h.longitudinal_plan_alive = bus.longitudinal_plan.is_alive(1000);
+    h.longitudinal_plan_hz = bus.longitudinal_plan.measured_hz();
+    h.device_state_alive = bus.device_state.is_alive(3000);
+    h.imu_alive = bus.imu_sensor.is_alive(1000);
+    return h;
+  }
+};
+
+}  // namespace lp

@@ -11,6 +11,7 @@
 #include "../core/intrinsic_calibrator.hpp"
 #include "../core/live_calibration.hpp"
 #include "../core/model_output.hpp"
+#include "../core/service_bus.hpp"
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
 #include "ui_canvas.hpp"
@@ -113,7 +114,11 @@ class StockUi {
                       const ScreenTransform& st,
                       const HudMetrics& hud,
                       const LiveCalibrator::Snapshot& calib_snap,
-                      const IntrinsicCalibUiState& intr_state);
+                      const IntrinsicCalibUiState& intr_state,
+                      const ControlsStateMsg& controls,
+                      const DeviceStateMsg& device_state,
+                      const RadarStateMsg& radar_state,
+                      const ManagerStateMsg& manager_state);
 
   UiScreen screen() const noexcept { return screen_; }
   bool needs_camera_render() const noexcept { return screen_ == UiScreen::HomeOnroad; }
@@ -127,15 +132,19 @@ class StockUi {
   void trigger_alert(const std::string& title, const std::string& sub, UiColor bg, double duration_sec);
 
   void draw_sidebar(int fb_w, int fb_h, float s, const HudMetrics& hud,
-                    const LiveCalibrator::Snapshot& calib, bool onroad);
+                    const DeviceStateMsg& device_state, bool onroad);
   void draw_onroad_hud(const UiRect& cam_rect, float s, double time_sec,
                        const ParsedDrivingOutput& model_out, const ScreenTransform& st,
-                       const HudMetrics& hud, const LiveCalibrator::Snapshot& calib);
+                       const HudMetrics& hud, const LiveCalibrator::Snapshot& calib,
+                       const ControlsStateMsg& controls, const RadarStateMsg& radar_state);
   void draw_lead_chevron(const UiRect& cam_rect, float s, float d_rel, float v_rel, const Vec2& pt);
   void draw_offroad_home(int fb_w, int fb_h, float s, const HudMetrics& hud,
                          const LiveCalibrator::Snapshot& calib);
   void draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
-                     const LiveCalibrator::Snapshot& calib);
+                     const LiveCalibrator::Snapshot& calib,
+                     const ControlsStateMsg& controls,
+                     const DeviceStateMsg& device_state,
+                     const ManagerStateMsg& manager_state);
   void draw_camera_tab(const UiRect& panel, float s);
   void draw_intrinsic_calib_page(int fb_w, int fb_h, float s,
                                  const ScreenTransform& st,

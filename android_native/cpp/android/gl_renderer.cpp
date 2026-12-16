@@ -205,8 +205,92 @@ bool GlRenderer::init(ANativeWindow* window, ClDeviceContext& cl, std::string* e
   return true;
 }
 
+bool GlRenderer::init_offscreen_pbuffer(std::string* err_out) {
+  destroy();
+  is_offscreen_ = true;
+
+  display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (display_ == EGL_NO_DISPLAY || !eglInitialize(display_, nullptr, nullptr)) {
+    if (err_out) *err_out = "offscreen eglInitialize failed";
+    return false;
+  }
+
+  const EGLint cfg_attribs[] = {
+      EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+      EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+      EGL_RED_SIZE, 8,
+      EGL_GREEN_SIZE, 8,
+      EGL_BLUE_SIZE, 8,
+      EGL_ALPHA_SIZE, 8,
+      EGL_NONE,
+  };
+  EGLint num_cfg = 0;
+  if (!eglChooseConfig(display_, cfg_attribs, &config_, 1, &num_cfg) || num_cfg < 1) {
+    if (err_out) *err_out = "offscreen eglChooseConfig failed";
+    destroy();
+    return false;
+  }
+
+  const EGLint ctx_attribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  context_ = eglCreateContext(display_, config_, EGL_NO_CONTEXT, ctx_attribs);
+  if (context_ == EGL_NO_CONTEXT) {
+    if (err_out) *err_out = "offscreen eglCreateContext failed";
+    destroy();
+    return false;
+  }
+
+  const EGLint pb_attribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+  surface_ = eglCreatePbufferSurface(display_, config_, pb_attribs);
+  if (surface_ == EGL_NO_SURFACE) {
+    if (err_out) *err_out = "eglCreatePbufferSurface failed";
+    destroy();
+    return false;
+  }
+
+  if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
+    if (err_out) *err_out = "offscreen eglMakeCurrent failed";
+    destroy();
+    return false;
+  }
+
+  fb_w_ = 1;
+  fb_h_ = 1;
+
+  eglGetNativeClientBufferANDROID_ = reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(
+      eglGetProcAddress("eglGetNativeClientBufferANDROID"));
+  eglCreateImageKHR_ = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(
+      eglGetProcAddress("eglCreateImageKHR"));
+  eglDestroyImageKHR_ = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(
+      eglGetProcAddress("eglDestroyImageKHR"));
+  glEGLImageTargetTexture2DOES_ = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+      eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+
+  if (!eglGetNativeClientBufferANDROID_ || !eglCreateImageKHR_ || !eglDestroyImageKHR_ || !glEGLImageTargetTexture2DOES_) {
+    if (err_out) *err_out = "offscreen missing EGLImage extensions";
+    destroy();
+    return false;
+  }
+
+  if (!init_shaders(err_out)) {
+    destroy();
+    return false;
+  }
+
+  glGenTextures(1, &tex_cam_oes_);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex_cam_oes_);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+
+  LP_GL_LOGI("Offscreen Pbuffer EGL/GLES3 context ready for modeld thread");
+  return true;
+}
+
 bool GlRenderer::init_egl(ANativeWindow* window, std::string* err_out) {
   destroy();
+  is_offscreen_ = false;
 
   display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (display_ == EGL_NO_DISPLAY || !eglInitialize(display_, nullptr, nullptr)) {
@@ -816,9 +900,12 @@ void GlRenderer::destroy() {
     context_ = EGL_NO_CONTEXT;
   }
   if (display_ != EGL_NO_DISPLAY) {
-    eglTerminate(display_);
+    // Only release thread-local EGL state; never call eglTerminate() on process-shared EGL_DEFAULT_DISPLAY
+    // while sibling threads (ui / modeld) may still be active!
+    eglReleaseThread();
     display_ = EGL_NO_DISPLAY;
   }
+  is_offscreen_ = false;
   cl_ = nullptr;
 }
 

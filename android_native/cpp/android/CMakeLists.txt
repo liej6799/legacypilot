@@ -11,6 +11,7 @@ add_library(legacypilot_native SHARED
     ../core/cl_preprocess.cpp
     ../core/thneed_runner.cpp
     camera_ndk.cpp
+    sensor_ndk.cpp
     gl_renderer.cpp
     ui_canvas.cpp
     stock_ui.cpp

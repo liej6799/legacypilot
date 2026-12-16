@@ -48,6 +48,8 @@ class GlRenderer {
   bool init(ANativeWindow* window, ClDeviceContext& cl, std::string* err_out = nullptr);
   // Split init so StockUi boot spinner can render immediately while OpenCL loads supercombo.thneed
   bool init_egl(ANativeWindow* window, std::string* err_out = nullptr);
+  // Offscreen 1x1 Pbuffer EGL context for dedicated modeld GPU warp thread (concurrent with UI thread!)
+  bool init_offscreen_pbuffer(std::string* err_out = nullptr);
   bool attach_opencl(ClDeviceContext& cl, std::string* err_out = nullptr);
   void resize(int width, int height);
   void destroy();
@@ -142,6 +144,7 @@ class GlRenderer {
 
   int fb_w_ = 0;
   int fb_h_ = 0;
+  bool is_offscreen_ = false;
 };
 
 }  // namespace lp

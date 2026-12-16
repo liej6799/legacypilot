@@ -283,8 +283,9 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
   // Use AIMAGE_FORMAT_PRIVATE (HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED) with GPU_SAMPLED_IMAGE:
   // This negotiates the native GPU format (e.g., Qualcomm UBWC NV12 / Mali AFBC) with exact
   // Cb/Cr chroma ordering matching GL_TEXTURE_EXTERNAL_OES (avoids Qualcomm YUV_420_888 NV21/NV12 UV swap!).
+  // 8 images so camerad, modeld, and ui can concurrently hold refcounted zero-copy frames safely
   const uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
-  const media_status_t rst = AImageReader_newWithUsage(width_, height_, AIMAGE_FORMAT_PRIVATE, usage, 6, &reader_);
+  const media_status_t rst = AImageReader_newWithUsage(width_, height_, AIMAGE_FORMAT_PRIVATE, usage, 8, &reader_);
   if (rst != AMEDIA_OK || !reader_) {
     if (err_out) *err_out = "AImageReader_newWithUsage failed: " + std::to_string(rst);
     stop();

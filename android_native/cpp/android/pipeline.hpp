@@ -6,13 +6,22 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
+#include <vector>
 
+#include "../core/controls_service.hpp"
 #include "../core/driving_engine.hpp"
+#include "../core/intrinsic_calibrator.hpp"
+#include "../core/planner_service.hpp"
+#include "../core/process_manager.hpp"
+#include "../core/radar_service.hpp"
+#include "../core/service_bus.hpp"
+#include "../core/thermal_service.hpp"
 #include "camera_ndk.hpp"
 #include "gl_renderer.hpp"
+#include "sensor_ndk.hpp"
 #include "stock_ui.hpp"
 
 namespace lp {
@@ -24,8 +33,59 @@ struct TouchEvent {
   int64_t ts_ns = 0;
 };
 
-// Dedicated native C++23 20 Hz camera -> zero-copy GPU inference -> Stock openpilot GLES3 UI pipeline.
-// Runs entirely in native C++ pthreads with ZERO Java UI code and ZERO Python.
+// Thread-safe zero-copy VisionIPC-style camera frame hub (camerad -> modeld & ui)
+class VisionFrameHub {
+ public:
+  void publish(std::shared_ptr<SharedCameraFrame> frame) {
+    {
+      std::lock_guard lk(mtx_);
+      latest_ = std::move(frame);
+      ++seq_;
+    }
+    cv_.notify_all();
+  }
+
+  std::shared_ptr<SharedCameraFrame> latest(uint64_t* out_seq = nullptr) const {
+    std::lock_guard lk(mtx_);
+    if (out_seq) *out_seq = seq_;
+    return latest_;
+  }
+
+  std::shared_ptr<SharedCameraFrame> wait_next(uint64_t& last_seq, int timeout_ms,
+                                               const std::atomic<bool>& running,
+                                               const std::atomic<bool>* extra_wake = nullptr) const {
+    std::unique_lock lk(mtx_);
+    if (seq_ <= last_seq && timeout_ms > 0) {
+      cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] {
+        return seq_ > last_seq ||
+               !running.load(std::memory_order_acquire) ||
+               (extra_wake && extra_wake->load(std::memory_order_acquire));
+      });
+    }
+    if (seq_ > last_seq) {
+      last_seq = seq_;
+      return latest_;
+    }
+    return nullptr;
+  }
+
+  void wake_all() { cv_.notify_all(); }
+
+  void clear() {
+    std::lock_guard lk(mtx_);
+    latest_.reset();
+  }
+
+ private:
+  mutable std::mutex mtx_;
+  mutable std::condition_variable cv_;
+  std::shared_ptr<SharedCameraFrame> latest_;
+  uint64_t seq_ = 0;
+};
+
+// Native C++23 OpenPilot Managed-Thread Runtime (ports selfdrive/manager/manager.py):
+// Supervises 9 independent C++23 service threads (thermald, sensord, camerad, modeld,
+// calibrationd, radard, plannerd, controlsd, ui) over zero-copy ServiceBus + VisionFrameHub.
 class NativePipeline {
  public:
   NativePipeline(AAssetManager* asset_mgr, std::string cache_dir);
@@ -41,24 +101,73 @@ class NativePipeline {
   void stop();
 
  private:
-  void worker_loop(ANativeWindow* window, int init_w, int init_h);
   bool load_model_bytes(std::vector<uint8_t>& out_bytes, std::string* err_out);
+  Mat3 get_active_intrinsics_locked() const noexcept;
+  void recompute_active_intrinsics();
+
+  // Managed thread entry points (each supervised by ProcessManager / managerd)
+  void thread_thermald(ThreadContext& ctx);
+  void thread_sensord(ThreadContext& ctx);
+  void thread_camerad(ThreadContext& ctx);
+  void thread_modeld(ThreadContext& ctx);
+  void thread_calibrationd(ThreadContext& ctx);
+  void thread_radard(ThreadContext& ctx);
+  void thread_plannerd(ThreadContext& ctx);
+  void thread_controlsd(ThreadContext& ctx);
+  void thread_ui(ThreadContext& ctx, ANativeWindow* window, int init_w, int init_h);
 
   AAssetManager* asset_mgr_ = nullptr;
   std::string cache_dir_;
+  std::string base_dir_;
+  std::string params_path_;
+  std::string calib_path_;
+  std::string intr_path_;
 
   std::mutex lifecycle_mtx_;
-  std::thread worker_;
-  std::atomic<bool> running_{false};
+  ANativeWindow* window_ = nullptr;
+  std::unique_ptr<ProcessManager> manager_;
+  ServiceBus bus_;
+  VisionFrameHub frame_hub_;
+
   std::atomic<int> pending_w_{0};
   std::atomic<int> pending_h_{0};
   std::atomic<bool> size_dirty_{false};
 
+  // Touch queue (wakes ui thread in <0.1 ms)
   std::mutex touch_mtx_;
   std::condition_variable touch_cv_;
   std::deque<TouchEvent> touch_queue_;
   std::atomic<bool> touch_pending_{false};
-  CameraNdk* active_camera_ = nullptr;  // guarded by touch_mtx_
+
+  // Cross-thread shared configuration & status (guarded by cfg_mtx_)
+  mutable std::mutex cfg_mtx_;
+  std::vector<CameraInfo> all_cameras_;
+  std::string desired_camera_id_;
+  std::string active_camera_id_;
+  int active_cam_w_ = kEonRoadWidth;
+  int active_cam_h_ = kEonRoadHeight;
+  Mat3 auto_sensor_k_ = kEonFcamIntrinsics;
+  Mat3 active_intrinsics_ = kEonFcamIntrinsics;
+  IntrinsicsPreset intrinsics_preset_ = IntrinsicsPreset::AutoSensor;
+  IntrinsicCalibrationResult custom_intrinsics_{};
+  std::string gpu_name_ = "OpenCL GPU";
+  std::string zero_copy_mode_ = "ZC-EGL-IMG-CL";
+  int model_kernels_ = 207;
+  int model_cache_hits_ = 0;
+  int model_programs_ = 86;
+  double model_init_ms_ = 0.0;
+
+  // Cross-thread atomic flags
+  std::atomic<bool> model_ready_{false};
+  std::atomic<bool> camera_ready_{false};
+  std::atomic<bool> camera_switch_req_{false};
+  std::atomic<bool> reset_calib_req_{false};
+  std::atomic<bool> is_rhd_{false};
+  std::atomic<bool> openpilot_enabled_{true};
+  std::atomic<bool> experimental_mode_{false};
+  std::atomic<bool> is_metric_{true};
+  std::atomic<bool> intrinsic_calib_active_{false};
+  std::atomic<bool> onroad_requested_{true};
 };
 
 }  // namespace lp

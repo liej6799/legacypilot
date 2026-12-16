@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -35,6 +36,42 @@ struct CameraFrame {
   uint64_t frame_id = 0;
   int width = 0;
   int height = 0;
+};
+
+// Zero-copy refcounted camera frame shared concurrently between camerad -> modeld and camerad -> ui.
+// Automatically returns AImage to AImageReader when the last consumer drops its shared_ptr!
+struct SharedCameraFrame {
+  AImage* image = nullptr;
+  AHardwareBuffer* ahb = nullptr;
+  int64_t timestamp_ns = 0;
+  int64_t acquired_ns = 0;
+  uint64_t frame_id = 0;
+  int width = 0;
+  int height = 0;
+  int actual_fps = 20;
+  Mat3 intrinsics = kEonFcamIntrinsics;
+
+  explicit SharedCameraFrame(CameraFrame f, int fps, const Mat3& K) noexcept
+      : image(f.image),
+        ahb(f.ahb),
+        timestamp_ns(f.timestamp_ns),
+        acquired_ns(f.acquired_ns),
+        frame_id(f.frame_id),
+        width(f.width),
+        height(f.height),
+        actual_fps(fps),
+        intrinsics(K) {}
+
+  ~SharedCameraFrame() {
+    if (image) {
+      AImage_delete(image);
+      image = nullptr;
+      ahb = nullptr;
+    }
+  }
+
+  SharedCameraFrame(const SharedCameraFrame&) = delete;
+  SharedCameraFrame& operator=(const SharedCameraFrame&) = delete;
 };
 
 // 100% NDK C++23 Camera2 capture (ZERO Java Camera2 / ImageReader / per-frame JNI!)

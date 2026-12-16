@@ -4,14 +4,13 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
-#include <future>
+#include <thread>
 #include <vector>
-
-#include "../core/intrinsic_calibrator.hpp"
 
 #define LP_PIPE_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "LP_PIPE", __VA_ARGS__)
 #define LP_PIPE_LOGW(...) __android_log_print(ANDROID_LOG_WARN, "LP_PIPE", __VA_ARGS__)
@@ -20,12 +19,6 @@
 namespace lp {
 
 namespace {
-
-int64_t monotonic_ns() noexcept {
-  struct timespec ts {};
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
-}
 
 Vec2 corners_centroid(const std::vector<Vec2>& pts) noexcept {
   if (pts.empty()) return {};
@@ -37,7 +30,12 @@ Vec2 corners_centroid(const std::vector<Vec2>& pts) noexcept {
 }  // namespace
 
 NativePipeline::NativePipeline(AAssetManager* asset_mgr, std::string cache_dir)
-    : asset_mgr_(asset_mgr), cache_dir_(std::move(cache_dir)) {}
+    : asset_mgr_(asset_mgr),
+      cache_dir_(std::move(cache_dir)),
+      base_dir_(cache_dir_ + "/.."),
+      params_path_(base_dir_ + "/native_params.cfg"),
+      calib_path_(base_dir_ + "/native_calib.cfg"),
+      intr_path_(base_dir_ + "/native_intrinsics.cfg") {}
 
 NativePipeline::~NativePipeline() {
   stop();
@@ -47,18 +45,59 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   std::lock_guard lk(lifecycle_mtx_);
   stop();
   if (!window) return;
-  ANativeWindow_acquire(window);
+
+  window_ = window;
+  ANativeWindow_acquire(window_);
   pending_w_.store(width, std::memory_order_relaxed);
   pending_h_.store(height, std::memory_order_relaxed);
   size_dirty_.store(false, std::memory_order_relaxed);
-  running_.store(true, std::memory_order_release);
-  worker_ = std::thread(&NativePipeline::worker_loop, this, window, width, height);
+
+  model_ready_.store(false, std::memory_order_release);
+  camera_ready_.store(false, std::memory_order_release);
+  onroad_requested_.store(true, std::memory_order_release);
+
+  {
+    std::lock_guard clk(cfg_mtx_);
+    all_cameras_ = CameraNdk::enumerate_cameras();
+    custom_intrinsics_.load_from_file(intr_path_);
+  }
+
+  // Publish initial CarState (no CAN / Panda yet -> honest v_ego = 0.0)
+  CarStateMsg init_cs{};
+  init_cs.v_ego = 0.0;
+  init_cs.standstill = true;
+  init_cs.can_valid = false;
+  bus_.car_state.publish(init_cs);
+
+  // Publish initial DeviceState (started = true so managerd starts Onroad threads immediately)
+  DeviceStateMsg init_dev{};
+  init_dev.started = true;
+  bus_.device_state.publish(init_dev);
+
+  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 9 driving threads!
+  manager_ = std::make_unique<ProcessManager>(bus_, 500);
+  manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
+  manager_->register_thread("sensord",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_sensord(c); },      4.0);
+  manager_->register_thread("camerad",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_camerad(c); },      5.0);
+  manager_->register_thread("modeld",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_modeld(c); },       8.0);
+  manager_->register_thread("calibrationd", ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_calibrationd(c); }, 5.0);
+  manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
+  manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
+  manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
+  manager_->register_thread("ui",           ThreadPolicy::AlwaysRun,  [this, w = window_, width, height](ThreadContext& c) {
+    thread_ui(c, w, width, height);
+  }, 6.0);
+
+  manager_->start();
+  LP_PIPE_LOGI("ProcessManager started 9 managed openpilot service threads");
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
   pending_w_.store(width, std::memory_order_relaxed);
   pending_h_.store(height, std::memory_order_relaxed);
   size_dirty_.store(true, std::memory_order_release);
+  touch_cv_.notify_all();
+  frame_hub_.wake_all();
 }
 
 void NativePipeline::on_surface_destroyed() {
@@ -69,31 +108,30 @@ void NativePipeline::on_surface_destroyed() {
 void NativePipeline::on_touch(int action, float x, float y) {
   // Ignore high-rate ACTION_MOVE (2) events so 240Hz digitizers never flood touch_queue_
   if (action != 0 && action != 1 && action != 3) return;
-  const int64_t ts_ns = monotonic_ns();
-  CameraNdk* cam_to_wake = nullptr;
+  const int64_t ts_ns = monotonic_time_ns();
   {
     std::lock_guard lk(touch_mtx_);
     if (touch_queue_.size() < 32) {
       touch_queue_.push_back({action, x, y, ts_ns});
     }
     touch_pending_.store(true, std::memory_order_release);
-    cam_to_wake = active_camera_;
   }
-  touch_cv_.notify_one();
-  if (cam_to_wake) {
-    cam_to_wake->wake();
-  }
+  touch_cv_.notify_all();
+  frame_hub_.wake_all();
 }
 
 void NativePipeline::stop() {
-  running_.store(false, std::memory_order_release);
-  {
-    std::lock_guard lk(touch_mtx_);
-    if (active_camera_) active_camera_->wake();
+  if (manager_) {
+    frame_hub_.wake_all();
+    touch_cv_.notify_all();
+    bus_.wake_all();
+    manager_->stop_all();
+    manager_.reset();
   }
-  touch_cv_.notify_all();
-  if (worker_.joinable()) {
-    worker_.join();
+  frame_hub_.clear();
+  if (window_) {
+    ANativeWindow_release(window_);
+    window_ = nullptr;
   }
 }
 
@@ -112,7 +150,6 @@ bool NativePipeline::load_model_bytes(std::vector<uint8_t>& out_bytes, std::stri
       }
     }
   }
-
   if (!asset_mgr_) {
     if (err_out) *err_out = "AAssetManager is null";
     return false;
@@ -133,189 +170,595 @@ bool NativePipeline::load_model_bytes(std::vector<uint8_t>& out_bytes, std::stri
   return true;
 }
 
-void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) {
+Mat3 NativePipeline::get_active_intrinsics_locked() const noexcept {
+  return resolve_camera_intrinsics(intrinsics_preset_, auto_sensor_k_, custom_intrinsics_,
+                                   active_cam_w_, active_cam_h_);
+}
+
+void NativePipeline::recompute_active_intrinsics() {
+  std::lock_guard lk(cfg_mtx_);
+  active_intrinsics_ = get_active_intrinsics_locked();
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 1: thermald (2 Hz, AlwaysRun) — ports selfdrive/thermald/thermald.py
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_thermald(ThreadContext& ctx) {
+  ThermalMonitor monitor;
+  while (ctx.running()) {
+    const auto msg = monitor.sample_device_state(onroad_requested_.load(std::memory_order_acquire), base_dir_);
+    bus_.device_state.publish(msg);
+    ctx.heartbeat();
+    // Sleep 500 ms (2 Hz) in 50 ms slices for crisp shutdown
+    for (int i = 0; i < 10 && ctx.running(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 2: sensord (100 Hz, OnlyOnroad) — Android NDK ASensorManager IMU
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_sensord(ThreadContext& ctx) {
+  SensorNdk sensor;
+  sensor.run_loop(ctx.stop_token(), [&] { ctx.heartbeat(); }, bus_);
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 3: camerad (20-30 Hz, AlwaysRun) — NDK Camera2 -> Zero-Copy VisionFrameHub
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_camerad(ThreadContext& ctx) {
+  setpriority(PRIO_PROCESS, 0, -8);
+
+  CameraNdk camera;
+  auto open_cam = [&](const std::string& pref_id) -> bool {
+    std::string err;
+    if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err, pref_id)) {
+      LP_PIPE_LOGE("camerad start(%s) failed: %s", pref_id.c_str(), err.c_str());
+      if (!pref_id.empty()) {
+        if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err)) {
+          LP_PIPE_LOGE("camerad fallback failed: %s", err.c_str());
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    {
+      std::lock_guard lk(cfg_mtx_);
+      active_camera_id_ = camera.active_camera_id();
+      active_cam_w_ = camera.width();
+      active_cam_h_ = camera.height();
+      auto_sensor_k_ = camera.intrinsics();
+      active_intrinsics_ = get_active_intrinsics_locked();
+    }
+    camera_ready_.store(true, std::memory_order_release);
+    LP_PIPE_LOGI("camerad streaming id=%s %dx%d @ %d fps",
+                 camera.active_camera_id().c_str(), camera.width(), camera.height(), camera.actual_fps());
+    return true;
+  };
+
+  std::string initial_cam;
+  {
+    std::lock_guard lk(cfg_mtx_);
+    initial_cam = desired_camera_id_;
+  }
+  if (!open_cam(initial_cam)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    return;  // managerd will retry automatically
+  }
+
+  bool logged_first = false;
+  while (ctx.running()) {
+    if (camera_switch_req_.exchange(false, std::memory_order_acq_rel)) {
+      std::string next_id;
+      {
+        std::lock_guard lk(cfg_mtx_);
+        next_id = desired_camera_id_;
+      }
+      frame_hub_.clear();
+      camera.stop();
+      open_cam(next_id);
+      logged_first = false;
+    }
+
+    CameraFrame raw{};
+    if (!camera.acquire_latest(raw, 60)) {
+      ctx.heartbeat();
+      continue;
+    }
+
+    if (!logged_first && raw.ahb) {
+      AHardwareBuffer_Desc d{};
+      AHardwareBuffer_describe(raw.ahb, &d);
+      LP_PIPE_LOGI("First camera AHB: %ux%u stride=%u fmt=0x%x usage=0x%llx",
+                   d.width, d.height, d.stride, d.format, static_cast<unsigned long long>(d.usage));
+      logged_first = true;
+    }
+
+    Mat3 active_k{};
+    {
+      std::lock_guard lk(cfg_mtx_);
+      active_k = active_intrinsics_;
+    }
+
+    auto shared = std::make_shared<SharedCameraFrame>(raw, camera.actual_fps(), active_k);
+    frame_hub_.publish(shared);
+
+    RoadCameraStateMsg cmsg{};
+    cmsg.frame_id = shared->frame_id;
+    cmsg.timestamp_eof_ns = shared->acquired_ns;
+    cmsg.width = shared->width;
+    cmsg.height = shared->height;
+    cmsg.actual_fps = shared->actual_fps;
+    cmsg.dropped_frames = camera.dropped_frames();
+    cmsg.intrinsics = active_k;
+    bus_.road_camera_state.publish(cmsg);
+    ctx.heartbeat();
+  }
+
+  frame_hub_.clear();
+  camera.stop();
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 4: modeld (20.0 Hz, OnlyOnroad) — Offscreen GLES3 Warp + OpenCL FP16 Thneed
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_modeld(ThreadContext& ctx) {
   setpriority(PRIO_PROCESS, 0, -10);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  std::string err;
+  std::vector<uint8_t> model_bytes;
+  if (!load_model_bytes(model_bytes, &err)) {
+    LP_PIPE_LOGE("modeld load_model_bytes failed: %s", err.c_str());
+    return;
+  }
+
+  DrivingEngine engine;
+  if (!engine.init_from_memory(model_bytes, cache_dir_, is_rhd_.load(std::memory_order_relaxed), true, &err)) {
+    LP_PIPE_LOGE("modeld DrivingEngine init failed: %s", err.c_str());
+    return;
+  }
+  model_bytes.clear();
+  model_bytes.shrink_to_fit();
+  const double init_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+  // Dedicated offscreen Pbuffer EGL/GLES3 context for concurrent zero-copy warp!
+  GlRenderer warp_gl;
+  bool has_pbuffer = warp_gl.init_offscreen_pbuffer(&err);
+  if (has_pbuffer) {
+    warp_gl.attach_opencl(engine.cl(), &err);
+  } else {
+    LP_PIPE_LOGW("modeld offscreen Pbuffer unavailable (%s)", err.c_str());
+  }
+
+  const bool use_shared_warp_ahb = has_pbuffer && warp_gl.has_shared_warped_cl();
+  const bool use_egl_image_cl = has_pbuffer && warp_gl.shared_warped_is_egl_image();
+  const char* zc_label = use_shared_warp_ahb
+                             ? (use_egl_image_cl ? "ZC-EGL-IMG-CL" : "ZC-EGL-AHB-CL")
+                             : (engine.cl().has_arm_import_ahb ? "ZC-DIRECT-AHB-CL" : "CL-FALLBACK");
+
+  {
+    std::lock_guard lk(cfg_mtx_);
+    gpu_name_ = engine.cl().device_name;
+    zero_copy_mode_ = zc_label;
+    model_kernels_ = static_cast<int>(engine.runner().kernel_count());
+    model_cache_hits_ = static_cast<int>(engine.runner().cached_program_hits());
+    model_programs_ = static_cast<int>(engine.runner().program_count());
+    model_init_ms_ = init_ms;
+  }
+  model_ready_.store(true, std::memory_order_release);
+  LP_PIPE_LOGI("modeld ready in %.1f ms (CL=%s, kernels=%zu, cache=%zu/%zu, mode=%s)",
+               init_ms, engine.cl().device_name.c_str(), engine.runner().kernel_count(),
+               engine.runner().cached_program_hits(), engine.runner().program_count(), zc_label);
+
+  constexpr int64_t kTargetPeriodNs = 1000000000LL / kModelFreq;  // 50 ms (20.0 Hz)
+  uint64_t last_frame_seq = 0;
+  int64_t next_target_ns = 0;
+  int64_t last_log_ns = monotonic_time_ns();
+  uint64_t log_frames = 0;
+  bool last_rhd = is_rhd_.load(std::memory_order_relaxed);
+  double ema_e2e_ms = 0.0, ema_pre_ms = 0.0, ema_inf_ms = 0.0;
+  std::string last_cam_id;
+
+  while (ctx.running()) {
+    // Pause heavy OpenCL inference while user is calibrating checkerboard intrinsics
+    if (intrinsic_calib_active_.load(std::memory_order_acquire)) {
+      next_target_ns = 0;
+      ctx.heartbeat();
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      continue;
+    }
+
+    auto frame = frame_hub_.wait_next(last_frame_seq, 60, ctx.stop_token());
+    if (!frame || !frame->ahb) {
+      ctx.heartbeat();
+      continue;
+    }
+
+    // Phase-locked 20.00 Hz pacer (handles 30/60 Hz camera feeds cleanly with 0 jitter)
+    const int64_t now_ns = monotonic_time_ns();
+    if (frame->actual_fps > kModelFreq) {
+      if (next_target_ns == 0) {
+        next_target_ns = now_ns;
+      } else {
+        const int64_t half_cam_period_ns = 500000000LL / std::max(frame->actual_fps, 24);
+        if (now_ns + half_cam_period_ns < next_target_ns) {
+          continue;
+        }
+      }
+      next_target_ns += kTargetPeriodNs;
+      if (now_ns - next_target_ns > 2 * kTargetPeriodNs) {
+        next_target_ns = now_ns + kTargetPeriodNs;
+      }
+    }
+
+    const bool cur_rhd = is_rhd_.load(std::memory_order_relaxed);
+    if (cur_rhd != last_rhd) {
+      last_rhd = cur_rhd;
+      engine.set_rhd(cur_rhd);
+    }
+
+    {
+      std::lock_guard lk(cfg_mtx_);
+      if (active_camera_id_ != last_cam_id) {
+        last_cam_id = active_camera_id_;
+        engine.reset_temporal_state();
+      }
+    }
+
+    LiveCalibrationMsg cal_msg{};
+    Vec3d rpy_calib{{0.0, 0.0, 0.0}};
+    if (bus_.live_calibration.latest(cal_msg)) {
+      rpy_calib = cal_msg.snap.smooth_rpy;
+    }
+
+    LateralPlanMsg lat_msg{};
+    int desire_idx = 0;
+    if (bus_.lateral_plan.latest(lat_msg)) {
+      desire_idx = static_cast<int>(lat_msg.desire);
+    }
+
+    const Mat3 warp_mat = compute_model_warp_matrix(rpy_calib, frame->intrinsics, false, 1.0f);
+    ParsedDrivingOutput parsed{};
+    StepTimingsMs step_t{};
+    bool infer_ok = false;
+
+    if (use_shared_warp_ahb) {
+      const auto tw0 = std::chrono::steady_clock::now();
+      warp_gl.bind_camera_ahb(frame->ahb);
+      warp_gl.render_warp_to_shared_ahb(warp_mat, frame->width, frame->height);
+      warp_gl.release_camera_ahb();
+      const auto tw1 = std::chrono::steady_clock::now();
+      const double gl_warp_ms = std::chrono::duration<double, std::milli>(tw1 - tw0).count();
+
+      if (use_egl_image_cl) {
+        infer_ok = engine.step_warped_egl_image_cl(warp_gl.shared_warped_clmem(), parsed, &step_t, desire_idx, &err);
+      } else {
+        infer_ok = engine.step_warped_rgba_cl(warp_gl.shared_warped_clmem(),
+                                              warp_gl.shared_warped_row_stride_bytes(),
+                                              parsed, &step_t, desire_idx, &err);
+      }
+      step_t.preprocess_ms += gl_warp_ms;
+    } else if (engine.cl().has_arm_import_ahb && engine.cl().api.clImportMemoryARM) {
+      const cl_import_properties_arm props[] = {
+          CL_IMPORT_TYPE_ARM, CL_IMPORT_TYPE_ANDROID_HARDWARE_BUFFER_ARM, 0,
+      };
+      cl_int cl_err = CL_SUCCESS;
+      cl_mem cam_cl = engine.cl().api.clImportMemoryARM(
+          engine.cl().context, CL_MEM_READ_ONLY, props, frame->ahb, 0, &cl_err);
+      if (cl_err == CL_SUCCESS && cam_cl) {
+        AHardwareBuffer_Desc desc{};
+        AHardwareBuffer_describe(frame->ahb, &desc);
+        const auto layout = YuvBufferLayout::semi_planar_nv21(frame->width, frame->height, static_cast<int>(desc.stride));
+        infer_ok = engine.step_yuv_cl(cam_cl, layout, warp_mat, parsed, &step_t, desire_idx, false, &err);
+        engine.cl().api.clReleaseMemObject(cam_cl);
+      }
+    }
+
+    if (!infer_ok) {
+      if (!err.empty()) LP_PIPE_LOGE("modeld inference error: %s", err.c_str());
+      continue;
+    }
+
+    const int64_t done_ns = monotonic_time_ns();
+    const double e2e_ms = static_cast<double>(done_ns - frame->acquired_ns) / 1e6;
+    ema_e2e_ms = (ema_e2e_ms == 0.0) ? e2e_ms : (0.85 * ema_e2e_ms + 0.15 * e2e_ms);
+    ema_pre_ms = (ema_pre_ms == 0.0) ? step_t.preprocess_ms : (0.85 * ema_pre_ms + 0.15 * step_t.preprocess_ms);
+    ema_inf_ms = (ema_inf_ms == 0.0) ? step_t.inference_ms : (0.85 * ema_inf_ms + 0.15 * step_t.inference_ms);
+
+    // Publish modelV2 + cameraOdometry to ServiceBus (exact stock driving.cc split!)
+    ModelV2Msg mmsg{};
+    mmsg.frame_id = frame->frame_id;
+    mmsg.timestamp_eof_ns = done_ns;
+    mmsg.preprocess_ms = ema_pre_ms;
+    mmsg.inference_ms = ema_inf_ms;
+    mmsg.out = parsed;
+    mmsg.zero_copy_mode = zc_label;
+    mmsg.valid = true;
+    bus_.model_v2.publish(mmsg);
+
+    CameraOdometryMsg odom{};
+    odom.frame_id = frame->frame_id;
+    odom.timestamp_eof_ns = done_ns;
+    odom.trans = {{parsed.pose_trans[0], parsed.pose_trans[1], parsed.pose_trans[2]}};
+    odom.rot = {{parsed.pose_rot[0], parsed.pose_rot[1], parsed.pose_rot[2]}};
+    odom.trans_std = {{parsed.pose_trans_std[0], parsed.pose_trans_std[1], parsed.pose_trans_std[2]}};
+    odom.rot_std = {{parsed.pose_rot_std[0], parsed.pose_rot_std[1], parsed.pose_rot_std[2]}};
+    odom.valid = true;
+    bus_.camera_odometry.publish(odom);
+    ctx.heartbeat();  // True 20.0 Hz inference heartbeat!
+
+    ++log_frames;
+    if (done_ns - last_log_ns >= 1000000000LL) {
+      const double win_s = static_cast<double>(done_ns - last_log_ns) / 1e9;
+      const double meas_fps = static_cast<double>(log_frames) / win_s;
+      RoadCameraStateMsg cstat{};
+      bus_.road_camera_state.latest(cstat);
+      LP_PIPE_LOGI("LP_BENCH fps=%.2f e2e_ms=%.2f pre_ms=%.2f inf_ms=%.2f cam=%dx%d mode=%s cal=%d%% drop=%llu lane_probs=[%.2f,%.2f,%.2f,%.2f]",
+                   meas_fps, ema_e2e_ms, ema_pre_ms, ema_inf_ms,
+                   frame->width, frame->height, zc_label, cal_msg.snap.cal_perc,
+                   static_cast<unsigned long long>(cstat.dropped_frames),
+                   parsed.lane_line_probs[0], parsed.lane_line_probs[1],
+                   parsed.lane_line_probs[2], parsed.lane_line_probs[3]);
+      last_log_ns = done_ns;
+      log_frames = 0;
+    }
+  }
+
+  warp_gl.destroy();
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 5: calibrationd (20 Hz ingest / 4 Hz publish, OnlyOnroad)
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_calibrationd(ThreadContext& ctx) {
+  LiveCalibrator calibrator;
+  if (calibrator.load_from_file(calib_path_)) {
+    const auto s0 = calibrator.snapshot();
+    LP_PIPE_LOGI("calibrationd restored: status=%s perc=%d%% blocks=%d",
+                 LiveCalibrator::status_name(s0.status), s0.cal_perc, s0.valid_blocks);
+  }
+
+  // Publish initial state immediately so controlsd & ui have valid liveCalibration on frame 0
+  {
+    LiveCalibrationMsg init_msg{};
+    init_msg.snap = calibrator.snapshot();
+    init_msg.valid = true;
+    bus_.live_calibration.publish(init_msg);
+  }
+
+  uint64_t odom_seq = 0;
+  uint64_t step_cnt = 0;
+  while (ctx.running()) {
+    if (reset_calib_req_.exchange(false, std::memory_order_acq_rel)) {
+      calibrator.reset();
+      std::remove(calib_path_.c_str());
+      LiveCalibrationMsg m{};
+      m.snap = calibrator.snapshot();
+      m.valid = true;
+      bus_.live_calibration.publish(m);
+      LP_PIPE_LOGI("calibrationd reset & removed persisted file");
+    }
+
+    CameraOdometryMsg odom{};
+    if (bus_.camera_odometry.wait_next(odom_seq, odom, 100, ctx.stop_token())) {
+      CarStateMsg cs{};
+      bus_.car_state.latest(cs);
+      calibrator.handle_v_ego(cs.v_ego);
+      calibrator.handle_cam_odom(odom.trans, odom.rot, odom.trans_std);
+      if (calibrator.write_this_cycle()) {
+        calibrator.save_to_file(calib_path_);
+      }
+      // Publish at 4 Hz (every 5th 20 Hz cameraOdometry frame, exact stock calibrationd.py:287)
+      if ((step_cnt++ % 5) == 0) {
+        LiveCalibrationMsg m{};
+        m.snap = calibrator.snapshot();
+        m.valid = true;
+        bus_.live_calibration.publish(m);
+      }
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 6: radard (20 Hz, OnlyOnroad) — ports selfdrive/controls/radard.py
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_radard(ThreadContext& ctx) {
+  RadarD radar(0.05, 0);
+  uint64_t md_seq = 0;
+  std::vector<RadarPointInput> empty_pts;
+
+  while (ctx.running()) {
+    ModelV2Msg md{};
+    if (bus_.model_v2.wait_next(md_seq, md, 100, ctx.stop_token())) {
+      CarStateMsg cs{};
+      const bool cs_ok = bus_.car_state.latest(cs);
+      VisionLeadInput l0{};
+      l0.x = md.out.lead_x;
+      l0.y = md.out.lead_y;
+      l0.v = md.out.lead_v;
+      l0.prob = md.out.lead_prob;
+      VisionLeadInput l1{};
+
+      const double model_v_ego = cs_ok && cs.can_valid ? cs.v_ego : static_cast<double>(md.out.pose_trans[0]);
+      const RadarStateMsg rs = radar.update(cs.v_ego, cs_ok, l0, l1, model_v_ego, true,
+                                            empty_pts, md.timestamp_eof_ns, bus_.car_state.last_timestamp_ns());
+      bus_.radar_state.publish(rs);
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 7: plannerd (20 Hz, OnlyOnroad) — Lateral + Longitudinal Planner
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_plannerd(ThreadContext& ctx) {
+  DrivingPlanner planner;
+  uint64_t md_seq = 0;
+
+  while (ctx.running()) {
+    ModelV2Msg md{};
+    if (bus_.model_v2.wait_next(md_seq, md, 100, ctx.stop_token())) {
+      RadarStateMsg rs{};
+      CarStateMsg cs{};
+      ControlsStateMsg ctrl{};
+      bus_.radar_state.latest(rs);
+      bus_.car_state.latest(cs);
+      bus_.controls_state.latest(ctrl);
+
+      LateralPlanMsg lat{};
+      LongitudinalPlanMsg lon{};
+      planner.update(md, rs, cs, ctrl, LongitudinalPersonality::Standard, lat, lon);
+      bus_.lateral_plan.publish(lat);
+      bus_.longitudinal_plan.publish(lon);
+    }
+    ctx.heartbeat();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 8: controlsd (100 Hz, OnlyOnroad) — State Machine & Stock Alert Arbitration
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_controlsd(ThreadContext& ctx) {
+  ControlsManager controls;
+  constexpr auto kPeriod = std::chrono::milliseconds(10);  // 100 Hz
+
+  while (ctx.running()) {
+    const auto t0 = std::chrono::steady_clock::now();
+    CarStateMsg cs{};
+    LiveCalibrationMsg cal{};
+    DeviceStateMsg dev{};
+    LateralPlanMsg lat{};
+    LongitudinalPlanMsg lon{};
+    ManagerStateMsg mgr{};
+    bus_.car_state.latest(cs);
+    bus_.live_calibration.latest(cal);
+    bus_.device_state.latest(dev);
+    bus_.lateral_plan.latest(lat);
+    bus_.longitudinal_plan.latest(lon);
+    bus_.manager_state.latest(mgr);
+
+    const ServiceHealthSnapshot health = ServiceHealthSnapshot::capture(
+        bus_, intrinsic_calib_active_.load(std::memory_order_acquire));
+
+    const ControlsStateMsg out = controls.step(
+        cs, cal, dev, lat, lon, mgr,
+        openpilot_enabled_.load(std::memory_order_relaxed),
+        experimental_mode_.load(std::memory_order_relaxed),
+        is_metric_.load(std::memory_order_relaxed),
+        health);
+    bus_.controls_state.publish(out);
+    ctx.heartbeat();
+
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    if (elapsed < kPeriod) {
+      std::this_thread::sleep_for(kPeriod - elapsed);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANAGED THREAD 9: ui (20-60 Hz, AlwaysRun, watchdog 6s) — Dedicated EGL/GLES3 UI Thread
+// Never blocked by OpenCL inference -> <4 ms touch latency even mid-inference!
+// ---------------------------------------------------------------------------
+void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int init_w, int init_h) {
+  setpriority(PRIO_PROCESS, 0, -6);
 
   std::string err;
   GlRenderer renderer;
   if (!renderer.init_egl(window, &err)) {
-    LP_PIPE_LOGE("GlRenderer EGL init failed: %s", err.c_str());
-    ANativeWindow_release(window);
+    LP_PIPE_LOGE("ui GlRenderer init_egl failed: %s", err.c_str());
     return;
   }
   if (init_w > 0 && init_h > 0) {
     renderer.resize(init_w, init_h);
   }
 
-  const std::string base_dir = cache_dir_ + "/..";
-  const std::string params_path = base_dir + "/native_params.cfg";
-  const std::string calib_path = base_dir + "/native_calib.cfg";
-  const std::string intr_path = base_dir + "/native_intrinsics.cfg";
-
   StockUi ui;
-  if (!ui.init(asset_mgr_, params_path, &err)) {
-    LP_PIPE_LOGE("StockUi init failed: %s", err.c_str());
+  if (!ui.init(asset_mgr_, params_path_, &err)) {
+    LP_PIPE_LOGE("ui StockUi init failed: %s", err.c_str());
     renderer.destroy();
-    ANativeWindow_release(window);
     return;
   }
 
-  // STAGE 1 (Stock spinner.cc): Render rotating comma spinner at 60 FPS while DrivingEngine loads OpenCL + model!
-  const int64_t boot_t0_ns = monotonic_ns();
-  DrivingEngine engine;
-  std::atomic<bool> engine_done{false};
-  std::atomic<bool> engine_ok{false};
-  std::string engine_err;
-  double init_ms = 0.0;
+  // Push loaded settings to shared pipeline atomics/config immediately
+  {
+    std::lock_guard lk(cfg_mtx_);
+    desired_camera_id_ = ui.settings().camera_id;
+    intrinsics_preset_ = ui.settings().intrinsics_preset;
+    active_intrinsics_ = get_active_intrinsics_locked();
+  }
+  is_rhd_.store(ui.settings().is_rhd, std::memory_order_relaxed);
+  openpilot_enabled_.store(ui.settings().openpilot_enabled, std::memory_order_relaxed);
+  experimental_mode_.store(ui.settings().experimental_mode, std::memory_order_relaxed);
+  is_metric_.store(ui.settings().is_metric, std::memory_order_relaxed);
 
-  std::thread init_thread([&] {
-    const auto t0 = std::chrono::steady_clock::now();
-    std::vector<uint8_t> model_bytes;
-    if (!load_model_bytes(model_bytes, &engine_err)) {
-      engine_ok.store(false);
-      engine_done.store(true);
-      return;
-    }
-    const bool ok = engine.init_from_memory(model_bytes, cache_dir_, ui.settings().is_rhd, true, &engine_err);
-    model_bytes.clear();
-    model_bytes.shrink_to_fit();
-    init_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    engine_ok.store(ok);
-    engine_done.store(true);
-  });
-
-  while (running_.load(std::memory_order_acquire) && !engine_done.load(std::memory_order_acquire)) {
+  // STAGE 1: Boot Spinner at 60 FPS until modeld & camerad finish initialization
+  const int64_t boot_t0_ns = monotonic_time_ns();
+  while (ctx.running() && (!model_ready_.load(std::memory_order_acquire) ||
+                           !camera_ready_.load(std::memory_order_acquire))) {
     if (size_dirty_.exchange(false, std::memory_order_acq_rel)) {
       renderer.resize(pending_w_.load(std::memory_order_relaxed),
                       pending_h_.load(std::memory_order_relaxed));
     }
-    const double t_sec = static_cast<double>(monotonic_ns() - boot_t0_ns) / 1e9;
+    const double t_sec = static_cast<double>(monotonic_time_ns() - boot_t0_ns) / 1e9;
     const float prog = std::min(0.92f, 0.12f + static_cast<float>(t_sec) * 0.25f);
-    ui.set_boot_progress(prog, t_sec > 1.2 ? "Compiling OpenCL GPU kernels..." : "Loading openpilot...");
+    ui.set_boot_progress(prog, t_sec > 1.2 ? "Compiling OpenCL GPU kernels..." : "Starting openpilot services...");
     ui.render_spinner(renderer.width(), renderer.height(), t_sec);
     renderer.swap_buffers();
+    ctx.heartbeat();
   }
-  init_thread.join();
-
-  if (!running_.load(std::memory_order_acquire)) {
+  if (!ctx.running()) {
     ui.destroy();
     renderer.destroy();
-    ANativeWindow_release(window);
     return;
   }
 
-  if (!engine_ok.load()) {
-    LP_PIPE_LOGE("DrivingEngine init failed: %s", engine_err.c_str());
-    ui.destroy();
-    renderer.destroy();
-    ANativeWindow_release(window);
-    return;
-  }
-
-  // Restore saved stock live calibration (if present)
-  if (engine.calibrator().load_from_file(calib_path)) {
-    const auto s0 = engine.calibrator().snapshot();
-    LP_PIPE_LOGI("Restored LiveCalibration: status=%s perc=%d%% blocks=%d rpy=[%.4f,%.4f,%.4f]",
-                 LiveCalibrator::status_name(s0.status), s0.cal_perc, s0.valid_blocks,
-                 s0.smooth_rpy[0], s0.smooth_rpy[1], s0.smooth_rpy[2]);
-  }
-
-  // Restore saved custom checkerboard intrinsics (if present)
-  IntrinsicCalibrationResult custom_intr{};
-  if (custom_intr.load_from_file(intr_path)) {
-    LP_PIPE_LOGI("Restored Custom Intrinsics (%dx%d): fx=%.1f fy=%.1f cx=%.1f cy=%.1f rmse=%.2fpx",
-                 custom_intr.img_w, custom_intr.img_h, custom_intr.fx, custom_intr.fy,
-                 custom_intr.cx, custom_intr.cy, custom_intr.reproj_rmse_px);
-  }
-
-  LP_PIPE_LOGI("DrivingEngine ready in %.1f ms (CL=%s, kernels=%zu, cache_hits=%zu/%zu, arm_ahb=%d)",
-               init_ms, engine.cl().device_name.c_str(), engine.runner().kernel_count(),
-               engine.runner().cached_program_hits(), engine.runner().program_count(),
-               engine.cl().has_arm_import_ahb ? 1 : 0);
-
-  renderer.attach_opencl(engine.cl(), &err);
-
-  // Enumerate all internal NDK cameras so Settings -> Camera can switch between them live
-  const std::vector<CameraInfo> all_cameras = CameraNdk::enumerate_cameras();
-  LP_PIPE_LOGI("Enumerated %zu Android NDK cameras", all_cameras.size());
-
-  CameraNdk camera;
-  if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err, ui.settings().camera_id)) {
-    LP_PIPE_LOGE("CameraNdk start failed: %s", err.c_str());
-    ui.destroy();
-    renderer.destroy();
-    ANativeWindow_release(window);
-    return;
-  }
-  {
-    std::lock_guard lk(touch_mtx_);
-    active_camera_ = &camera;
-  }
-
-  int cam_w = camera.width();
-  int cam_h = camera.height();
-  Mat3 auto_sensor_k = camera.intrinsics();
-  Mat3 cam_intrinsics = resolve_camera_intrinsics(ui.settings().intrinsics_preset, auto_sensor_k, custom_intr, cam_w, cam_h);
-
-  const bool use_shared_warp_ahb = renderer.has_shared_warped_cl();
-  const bool use_egl_image_cl = renderer.shared_warped_is_egl_image();
-  const char* zero_copy_label = use_shared_warp_ahb
-                                    ? (use_egl_image_cl ? "ZC-EGL-IMG-CL" : "ZC-EGL-AHB-CL")
-                                    : (engine.cl().has_arm_import_ahb ? "ZC-DIRECT-AHB-CL" : "CL-FALLBACK");
-
-  auto lookup_cam_label = [&](const std::string& cid) -> std::string {
-    for (const auto& c : all_cameras) {
-      if (c.id == cid) return c.label;
+  auto build_dev_info = [&]() -> UiDeviceInfo {
+    std::lock_guard lk(cfg_mtx_);
+    UiDeviceInfo info{};
+    info.gpu_name = gpu_name_;
+    info.zero_copy_mode = zero_copy_mode_;
+    info.cameras = all_cameras_;
+    info.active_camera_id = active_camera_id_;
+    info.active_camera_label = "Cam " + active_camera_id_;
+    for (const auto& c : all_cameras_) {
+      if (c.id == active_camera_id_) { info.active_camera_label = c.label; break; }
     }
-    return "Cam " + cid;
+    info.cam_w = active_cam_w_;
+    info.cam_h = active_cam_h_;
+    info.kernel_count = model_kernels_;
+    info.cache_hits = model_cache_hits_;
+    info.program_count = model_programs_;
+    info.init_ms = model_init_ms_;
+    info.active_intrinsics = active_intrinsics_;
+    info.custom_intrinsics = custom_intrinsics_;
+    return info;
   };
+  ui.on_engine_ready(build_dev_info());
 
-  UiDeviceInfo dev_info{};
-  dev_info.gpu_name = engine.cl().device_name;
-  dev_info.zero_copy_mode = zero_copy_label;
-  dev_info.cameras = all_cameras;
-  dev_info.active_camera_id = camera.active_camera_id();
-  dev_info.active_camera_label = lookup_cam_label(camera.active_camera_id());
-  dev_info.cam_w = cam_w;
-  dev_info.cam_h = cam_h;
-  dev_info.kernel_count = static_cast<int>(engine.runner().kernel_count());
-  dev_info.cache_hits = static_cast<int>(engine.runner().cached_program_hits());
-  dev_info.program_count = static_cast<int>(engine.runner().program_count());
-  dev_info.init_ms = init_ms;
-  dev_info.active_intrinsics = cam_intrinsics;
-  dev_info.custom_intrinsics = custom_intr;
-  ui.on_engine_ready(dev_info);
-
-  // Intrinsic Checkerboard Calibration state
   IntrinsicCalibrator intr_calibrator;
-  intr_calibrator.reset(cam_w, cam_h);
+  {
+    std::lock_guard lk(cfg_mtx_);
+    intr_calibrator.reset(active_cam_w_, active_cam_h_);
+  }
   IntrinsicCalibUiState intr_ui{};
-  intr_ui.solved = custom_intr;
+  {
+    std::lock_guard lk(cfg_mtx_);
+    intr_ui.solved = custom_intrinsics_;
+  }
   std::vector<uint8_t> calib_gray_buf;
   int stable_board_frames = 0;
   int64_t last_auto_cap_ns = 0;
 
-  ParsedDrivingOutput parsed{};
-  HudMetrics hud{};
-  hud.cam_w = cam_w;
-  hud.cam_h = cam_h;
-  hud.zero_copy_mode = zero_copy_label;
-
-  double ema_fps = 20.0;
-  double ema_e2e_ms = 0.0;
-  double ema_pre_ms = 0.0;
-  double ema_inf_ms = 0.0;
-  double ema_gl_ms = 0.0;
-
-  int64_t last_swap_ns = 0;
-  int64_t next_target_ns = 0;
-  int64_t last_log_ns = monotonic_ns();
-  uint64_t log_frames = 0;
-  bool last_rhd = ui.settings().is_rhd;
-  CameraFrame held_frame_{};
-  constexpr int64_t kTargetPeriodNs = 1000000000LL / kModelFreq;  // 50 ms (20 Hz)
-
+  std::shared_ptr<SharedCameraFrame> held_frame;
+  uint64_t last_frame_seq = 0;
   int64_t pending_touch_down_ns = 0;
+  double ema_gl_ms = 2.0;
+
   auto drain_touches = [&]() -> bool {
     bool any = false;
     std::lock_guard lk(touch_mtx_);
@@ -330,75 +773,50 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
     return any;
   };
 
-  auto sync_dev_info = [&]() {
-    dev_info.active_camera_id = camera.active_camera_id();
-    dev_info.active_camera_label = lookup_cam_label(camera.active_camera_id());
-    dev_info.cam_w = cam_w;
-    dev_info.cam_h = cam_h;
-    dev_info.active_intrinsics = cam_intrinsics;
-    dev_info.custom_intrinsics = custom_intr;
-    hud.cam_w = cam_w;
-    hud.cam_h = cam_h;
-    ui.update_device_info(dev_info);
-  };
+  auto sync_ui_settings = [&]() {
+    is_rhd_.store(ui.settings().is_rhd, std::memory_order_relaxed);
+    openpilot_enabled_.store(ui.settings().openpilot_enabled, std::memory_order_relaxed);
+    experimental_mode_.store(ui.settings().experimental_mode, std::memory_order_relaxed);
+    is_metric_.store(ui.settings().is_metric, std::memory_order_relaxed);
+    intrinsic_calib_active_.store(ui.needs_intrinsic_calib_camera(), std::memory_order_release);
 
-  auto apply_live_settings = [&]() {
-    if (ui.settings().is_rhd != last_rhd) {
-      last_rhd = ui.settings().is_rhd;
-      engine.set_rhd(last_rhd);
-    }
     if (ui.settings().reset_calibration_requested) {
       ui.settings().reset_calibration_requested = false;
-      engine.calibrator().reset();
-      std::remove(calib_path.c_str());
-      LP_PIPE_LOGI("LiveCalibration reset & persisted file removed");
+      reset_calib_req_.store(true, std::memory_order_release);
     }
     if (ui.settings().camera_switch_requested) {
       ui.settings().camera_switch_requested = false;
-      const std::string target_id = ui.settings().camera_id;
-      LP_PIPE_LOGI("Switching internal camera to id=%s", target_id.c_str());
-      if (held_frame_.image) {
+      {
+        std::lock_guard lk(cfg_mtx_);
+        desired_camera_id_ = ui.settings().camera_id;
+      }
+      camera_switch_req_.store(true, std::memory_order_release);
+      if (held_frame) {
         renderer.release_camera_ahb();
-        CameraNdk::release_frame(held_frame_);
+        held_frame.reset();
       }
-      {
-        std::lock_guard lk(touch_mtx_);
-        active_camera_ = nullptr;
-      }
-      camera.stop();
-      std::string cerr;
-      if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &cerr, target_id)) {
-        LP_PIPE_LOGE("Camera switch to %s failed (%s); falling back to default", target_id.c_str(), cerr.c_str());
-        camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &cerr);
-      }
-      {
-        std::lock_guard lk(touch_mtx_);
-        active_camera_ = &camera;
-      }
-      cam_w = camera.width();
-      cam_h = camera.height();
-      auto_sensor_k = camera.intrinsics();
-      cam_intrinsics = resolve_camera_intrinsics(ui.settings().intrinsics_preset, auto_sensor_k, custom_intr, cam_w, cam_h);
-      engine.reset_temporal_state();
-      intr_calibrator.reset(cam_w, cam_h);
       intr_ui.captured_views = 0;
       intr_ui.captured_centers.clear();
       intr_ui.live_corners.clear();
       intr_ui.board_detected = false;
-      sync_dev_info();
-      next_target_ns = 0;
     }
     if (ui.settings().intrinsics_changed_requested) {
       ui.settings().intrinsics_changed_requested = false;
-      cam_intrinsics = resolve_camera_intrinsics(ui.settings().intrinsics_preset, auto_sensor_k, custom_intr, cam_w, cam_h);
-      sync_dev_info();
-      LP_PIPE_LOGI("Updated active intrinsics preset=%s -> fx=%.1f fy=%.1f cx=%.1f cy=%.1f",
-                   intrinsics_preset_name(ui.settings().intrinsics_preset),
-                   cam_intrinsics(0, 0), cam_intrinsics(1, 1), cam_intrinsics(0, 2), cam_intrinsics(1, 2));
+      {
+        std::lock_guard lk(cfg_mtx_);
+        intrinsics_preset_ = ui.settings().intrinsics_preset;
+        active_intrinsics_ = get_active_intrinsics_locked();
+      }
+      ui.update_device_info(build_dev_info());
     }
     if (ui.settings().intrinsic_clear_requested) {
       ui.settings().intrinsic_clear_requested = false;
-      intr_calibrator.reset(cam_w, cam_h);
+      int cw = 1280, ch = 960;
+      {
+        std::lock_guard lk(cfg_mtx_);
+        cw = active_cam_w_; ch = active_cam_h_;
+      }
+      intr_calibrator.reset(cw, ch);
       intr_ui.captured_views = 0;
       intr_ui.captured_centers.clear();
       intr_ui.last_solve_ok = false;
@@ -409,18 +827,19 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
       IntrinsicCalibrationResult solved{};
       std::string serr;
       if (intr_calibrator.solve(solved, &serr)) {
-        custom_intr = solved;
-        custom_intr.save_to_file(intr_path);
-        ui.settings().intrinsics_preset = IntrinsicsPreset::CustomCalibrated;
-        cam_intrinsics = resolve_camera_intrinsics(ui.settings().intrinsics_preset, auto_sensor_k, custom_intr, cam_w, cam_h);
+        solved.save_to_file(intr_path_);
+        {
+          std::lock_guard lk(cfg_mtx_);
+          custom_intrinsics_ = solved;
+          intrinsics_preset_ = IntrinsicsPreset::CustomCalibrated;
+          active_intrinsics_ = get_active_intrinsics_locked();
+        }
         intr_ui.solved = solved;
         intr_ui.last_solve_ok = true;
         char msg[96];
         std::snprintf(msg, sizeof(msg), "Solved & Applied! RMSE=%.2f px", solved.reproj_rmse_px);
         intr_ui.status_msg = msg;
-        sync_dev_info();
-        // Persist CustomCalibrated preset and return cleanly to Settings -> Camera so user sees applied K!
-        ui.on_intrinsics_solved(dev_info);
+        ui.on_intrinsics_solved(build_dev_info());
         LP_PIPE_LOGI("Intrinsics calibrated & applied: fx=%.2f fy=%.2f cx=%.2f cy=%.2f k1=%.4f k2=%.4f rmse=%.3fpx",
                      solved.fx, solved.fy, solved.cx, solved.cy, solved.k1, solved.k2, solved.reproj_rmse_px);
       } else {
@@ -430,76 +849,81 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
     }
   };
 
-  auto render_held_onroad_ui = [&](double t_sec, const LiveCalibrator::Snapshot& csnap) {
-    if (!held_frame_.ahb) return;
-    const UiRect cam_rect = ui.get_onroad_camera_rect(renderer.width(), renderer.height());
-    const ScreenTransform st = compute_screen_transform(
-        static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-        cam_w, cam_h, cam_intrinsics, csnap.smooth_rpy, true);
-    renderer.clear_screen();
-    renderer.render_camera_and_lanes(
-        static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
-        static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-        st, parsed, ui.settings().experimental_mode);
-    ScreenTransform ui_st = st;
-    ui_st.sx_bias += cam_rect.x;
-    ui_st.sy_bias += cam_rect.y;
-    ui.render_overlay(renderer.width(), renderer.height(), t_sec, parsed, ui_st, hud, csnap, intr_ui);
-    renderer.swap_buffers();
-  };
-
-  while (running_.load(std::memory_order_acquire)) {
+  while (ctx.running()) {
     if (size_dirty_.exchange(false, std::memory_order_acq_rel)) {
       renderer.resize(pending_w_.load(std::memory_order_relaxed),
                       pending_h_.load(std::memory_order_relaxed));
     }
 
-    const bool got_touch = drain_touches();
-    apply_live_settings();
+    drain_touches();
+    sync_ui_settings();
 
-    const double t_sec = static_cast<double>(monotonic_ns() - boot_t0_ns) / 1e9;
-    const LiveCalibrator::Snapshot csnap = engine.calibrator().snapshot();
+    const double t_sec = static_cast<double>(monotonic_time_ns() - boot_t0_ns) / 1e9;
+    ModelV2Msg md{};
+    LiveCalibrationMsg cal{};
+    ControlsStateMsg ctrl{};
+    DeviceStateMsg dev{};
+    RadarStateMsg rs{};
+    ManagerStateMsg mgr{};
+    RoadCameraStateMsg cstat{};
+    bus_.model_v2.latest(md);
+    bus_.live_calibration.latest(cal);
+    bus_.controls_state.latest(ctrl);
+    bus_.device_state.latest(dev);
+    bus_.radar_state.latest(rs);
+    bus_.manager_state.latest(mgr);
+    bus_.road_camera_state.latest(cstat);
 
-    // MODE A: Interactive Camera Intrinsics Calibration Page (live camera + 9x6 checkerboard detector)
+    HudMetrics hud{};
+    hud.fps = bus_.model_v2.measured_hz();
+    hud.preprocess_ms = md.preprocess_ms;
+    hud.inference_ms = md.inference_ms;
+    hud.gl_ms = ema_gl_ms;
+    hud.e2e_ms = md.preprocess_ms + md.inference_ms + ema_gl_ms;
+    hud.cam_w = cstat.width;
+    hud.cam_h = cstat.height;
+    hud.dropped = cstat.dropped_frames;
+    hud.lane_probs = md.out.lane_line_probs;
+    hud.zero_copy_mode = md.zero_copy_mode;
+
+    // MODE A: Intrinsics Calibration Page (live camera + 9x6 checkerboard detector)
     if (ui.needs_intrinsic_calib_camera()) {
-      CameraFrame frame{};
-      if (camera.acquire_latest(frame, 35)) {
-        if (held_frame_.image) {
-          renderer.release_camera_ahb();
-          CameraNdk::release_frame(held_frame_);
+      auto nf = frame_hub_.wait_next(last_frame_seq, 35, ctx.stop_token(), &touch_pending_);
+      if (nf && nf->ahb) {
+        if (held_frame && (held_frame->width != nf->width || held_frame->height != nf->height)) {
+          intr_calibrator.reset(nf->width, nf->height);
         }
-        held_frame_ = frame;
-        renderer.bind_camera_ahb(held_frame_.ahb);
+        renderer.release_camera_ahb();
+        held_frame = nf;
+        renderer.bind_camera_ahb(held_frame->ahb);
 
-        // Downsample camera frame to 640x480 grayscale on GPU and detect 9x6 inner corners
-        constexpr int kDetW = 640;
-        constexpr int kDetH = 480;
+        constexpr int kDetW = 640, kDetH = 480;
         if (renderer.read_camera_grayscale(kDetW, kDetH, calib_gray_buf)) {
-          std::vector<Vec2> det_corners;
+          std::vector<Vec2> det;
           const bool found = CheckerboardDetector::detect(
               calib_gray_buf.data(), kDetW, kDetH,
-              intr_calibrator.board_cols(), intr_calibrator.board_rows(), det_corners);
+              intr_calibrator.board_cols(), intr_calibrator.board_rows(), det);
           intr_ui.board_detected = found;
           if (found) {
-            const float sx = static_cast<float>(cam_w) / static_cast<float>(kDetW);
-            const float sy = static_cast<float>(cam_h) / static_cast<float>(kDetH);
-            for (auto& p : det_corners) { p.x *= sx; p.y *= sy; }
-            intr_ui.live_corners = std::move(det_corners);
+            const float sx = static_cast<float>(held_frame->width) / static_cast<float>(kDetW);
+            const float sy = static_cast<float>(held_frame->height) / static_cast<float>(kDetH);
+            for (auto& p : det) { p.x *= sx; p.y *= sy; }
+            intr_ui.live_corners = std::move(det);
             ++stable_board_frames;
 
-            const int64_t now_cap_ns = monotonic_ns();
-            const bool manual_req = ui.settings().intrinsic_capture_requested;
+            const int64_t now_ns = monotonic_time_ns();
+            const bool man_req = ui.settings().intrinsic_capture_requested;
             const bool auto_ok = ui.settings().intrinsic_auto_capture &&
                                  (stable_board_frames >= 3) &&
-                                 (now_cap_ns - last_auto_cap_ns > 700000000LL) &&
+                                 (now_ns - last_auto_cap_ns > 700000000LL) &&
                                  (intr_calibrator.view_count() < IntrinsicCalibrator::kRecommendedViews) &&
                                  intr_calibrator.is_view_diverse(intr_ui.live_corners, 38.0f);
-            if (manual_req || auto_ok) {
+            if (man_req || auto_ok) {
               ui.settings().intrinsic_capture_requested = false;
               if (intr_calibrator.add_view(intr_ui.live_corners)) {
                 intr_ui.captured_views = intr_calibrator.view_count();
                 intr_ui.captured_centers.push_back(corners_centroid(intr_ui.live_corners));
-                last_auto_cap_ns = now_cap_ns;
+                last_auto_cap_ns = now_ns;
                 char cmsg[80];
                 std::snprintf(cmsg, sizeof(cmsg), "Captured view %d / %d!",
                               intr_ui.captured_views, intr_ui.recommended_views);
@@ -515,238 +939,107 @@ void NativePipeline::worker_loop(ANativeWindow* window, int init_w, int init_h) 
       }
 
       const UiRect icam_r = ui.get_intrinsic_camera_rect(renderer.width(), renderer.height());
+      const int cw = held_frame ? held_frame->width : 1280;
+      const int ch = held_frame ? held_frame->height : 960;
+      const Mat3 k = held_frame ? held_frame->intrinsics : kEonFcamIntrinsics;
       const ScreenTransform ist = compute_screen_transform(
-          static_cast<int>(icam_r.w), static_cast<int>(icam_r.h),
-          cam_w, cam_h, cam_intrinsics, {{0.0, 0.0, 0.0}}, false);
+          static_cast<int>(icam_r.w), static_cast<int>(icam_r.h), cw, ch, k, {{0, 0, 0}}, false);
       renderer.clear_screen();
-      if (held_frame_.ahb) {
+      if (held_frame) {
         renderer.render_camera_only(static_cast<int>(icam_r.x), static_cast<int>(icam_r.y),
                                     static_cast<int>(icam_r.w), static_cast<int>(icam_r.h), ist);
       }
-      ui.render_overlay(renderer.width(), renderer.height(), t_sec, parsed, ist, hud, csnap, intr_ui);
+      ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, ist, hud,
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
       renderer.swap_buffers();
       if (pending_touch_down_ns > 0) {
         LP_PIPE_LOGI("Touch-to-swap latency (IntrCalib): %.2f ms",
-                     static_cast<double>(monotonic_ns() - pending_touch_down_ns) / 1e6);
+                     static_cast<double>(monotonic_time_ns() - pending_touch_down_ns) / 1e6);
         pending_touch_down_ns = 0;
       }
-      next_target_ns = 0;
+      ctx.heartbeat();
       continue;
     }
 
-    // MODE B: Settings / OffroadHome (never block on camera; wake in <1 ms on touch)
+    // MODE B: Settings / OffroadHome (ZERO camera blocking, <2 ms touch wake)
     if (!ui.needs_camera_render()) {
-      if (held_frame_.image) {
+      if (held_frame) {
         renderer.release_camera_ahb();
-        CameraNdk::release_frame(held_frame_);
+        held_frame.reset();
       }
-      CameraFrame drop_f{};
-      if (camera.acquire_latest(drop_f, 0)) {
-        CameraNdk::release_frame(drop_f);
-      }
+      ui.update_device_info(build_dev_info());
       renderer.clear_screen();
       const ScreenTransform dummy_st{};
-      ui.render_overlay(renderer.width(), renderer.height(), t_sec, parsed, dummy_st, hud, csnap, intr_ui);
+      ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, dummy_st, hud,
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
       renderer.swap_buffers();
       if (pending_touch_down_ns > 0) {
         LP_PIPE_LOGI("Touch-to-swap latency (UI): %.2f ms",
-                     static_cast<double>(monotonic_ns() - pending_touch_down_ns) / 1e6);
+                     static_cast<double>(monotonic_time_ns() - pending_touch_down_ns) / 1e6);
         pending_touch_down_ns = 0;
       }
-      next_target_ns = 0;
+      ctx.heartbeat();
 
       std::unique_lock lk(touch_mtx_);
-      touch_cv_.wait_for(lk, std::chrono::milliseconds(30), [&] {
-        return !touch_queue_.empty() || !running_.load(std::memory_order_acquire) ||
-               size_dirty_.load(std::memory_order_acquire);
+      touch_cv_.wait_for(lk, std::chrono::milliseconds(50), [&] {
+        return !touch_queue_.empty() || !ctx.running() || size_dirty_.load(std::memory_order_acquire);
       });
       continue;
     }
 
-    // MODE C: Onroad 20 Hz Camera -> Zero-Copy GPU Inference -> Stock LiveCalibrator -> GLES3 UI
-    if (got_touch && held_frame_.ahb) {
-      render_held_onroad_ui(t_sec, csnap);
+    // MODE C: Onroad live camera + lane ribbons + stock HUD (completely decoupled from 25ms OpenCL thread!)
+    auto nf = frame_hub_.wait_next(last_frame_seq, 40, ctx.stop_token(), &touch_pending_);
+    if (nf && nf->ahb) {
+      renderer.release_camera_ahb();
+      held_frame = nf;
+      renderer.bind_camera_ahb(held_frame->ahb);
+    }
+
+    // Drain any touch right before drawing so tap-to-swap is <4 ms ALWAYS!
+    if (touch_pending_.load(std::memory_order_acquire)) {
+      drain_touches();
+      sync_ui_settings();
+      if (!ui.needs_camera_render()) continue;
+    }
+
+    if (held_frame && held_frame->ahb) {
+      const auto t_gl0 = std::chrono::steady_clock::now();
+      const UiRect cam_rect = ui.get_onroad_camera_rect(renderer.width(), renderer.height());
+      const ScreenTransform st = compute_screen_transform(
+          static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
+          held_frame->width, held_frame->height, held_frame->intrinsics, cal.snap.smooth_rpy, true);
+
+      renderer.clear_screen();
+      renderer.render_camera_and_lanes(
+          static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
+          static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
+          st, md.out, ui.settings().experimental_mode);
+
+      ScreenTransform ui_st = st;
+      ui_st.sx_bias += cam_rect.x;
+      ui_st.sy_bias += cam_rect.y;
+      ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, ui_st, hud,
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr);
+      renderer.swap_buffers();
+      const auto t_gl1 = std::chrono::steady_clock::now();
+      const double gl_ms = std::chrono::duration<double, std::milli>(t_gl1 - t_gl0).count();
+      ema_gl_ms = 0.85 * ema_gl_ms + 0.15 * gl_ms;
+
       if (pending_touch_down_ns > 0) {
-        LP_PIPE_LOGI("Touch-to-swap latency (Onroad-fast): %.2f ms",
-                     static_cast<double>(monotonic_ns() - pending_touch_down_ns) / 1e6);
+        LP_PIPE_LOGI("Touch-to-swap latency (Onroad-decoupled): %.2f ms",
+                     static_cast<double>(monotonic_time_ns() - pending_touch_down_ns) / 1e6);
         pending_touch_down_ns = 0;
       }
     }
-
-    CameraFrame frame{};
-    if (!camera.acquire_latest(frame, 50)) {
-      continue;
-    }
-
-    const int64_t now_ns = monotonic_ns();
-    if (camera.actual_fps() > kModelFreq) {
-      if (next_target_ns == 0) {
-        next_target_ns = now_ns;
-      } else {
-        const int64_t half_cam_period_ns = 500000000LL / std::max(camera.actual_fps(), 24);
-        if (now_ns + half_cam_period_ns < next_target_ns) {
-          CameraNdk::release_frame(frame);
-          continue;
-        }
-      }
-      next_target_ns += kTargetPeriodNs;
-      if (now_ns - next_target_ns > 2 * kTargetPeriodNs) {
-        next_target_ns = now_ns + kTargetPeriodNs;
-      }
-    }
-
-    if (held_frame_.image) {
-      renderer.release_camera_ahb();
-      CameraNdk::release_frame(held_frame_);
-    }
-    held_frame_ = frame;
-
-    if (engine.frame_count() == 0 && held_frame_.ahb) {
-      AHardwareBuffer_Desc d{};
-      AHardwareBuffer_describe(held_frame_.ahb, &d);
-      LP_PIPE_LOGI("First camera AHB: %ux%u stride=%u fmt=0x%x usage=0x%llx",
-                   d.width, d.height, d.stride, d.format, static_cast<unsigned long long>(d.usage));
-    }
-    renderer.bind_camera_ahb(held_frame_.ahb);
-
-    const Vec3d rpy_calib = csnap.smooth_rpy;
-    const Mat3 warp_mat = compute_model_warp_matrix(rpy_calib, cam_intrinsics, false, 1.0f);
-    StepTimingsMs step_t{};
-    bool infer_ok = false;
-
-    if (use_shared_warp_ahb) {
-      const auto tw0 = std::chrono::steady_clock::now();
-      renderer.render_warp_to_shared_ahb(warp_mat, cam_w, cam_h);
-      const auto tw1 = std::chrono::steady_clock::now();
-      const double gl_warp_ms = std::chrono::duration<double, std::milli>(tw1 - tw0).count();
-
-      if (use_egl_image_cl) {
-        infer_ok = engine.step_warped_egl_image_cl(
-            renderer.shared_warped_clmem(), parsed, &step_t, 0, &err);
-      } else {
-        infer_ok = engine.step_warped_rgba_cl(
-            renderer.shared_warped_clmem(),
-            renderer.shared_warped_row_stride_bytes(),
-            parsed, &step_t, 0, &err);
-      }
-      step_t.preprocess_ms += gl_warp_ms;
-    } else if (engine.cl().has_arm_import_ahb && engine.cl().api.clImportMemoryARM) {
-      const cl_import_properties_arm props[] = {
-          CL_IMPORT_TYPE_ARM, CL_IMPORT_TYPE_ANDROID_HARDWARE_BUFFER_ARM, 0,
-      };
-      cl_int cl_err = CL_SUCCESS;
-      cl_mem cam_cl = engine.cl().api.clImportMemoryARM(
-          engine.cl().context, CL_MEM_READ_ONLY, props, held_frame_.ahb, 0, &cl_err);
-      if (cl_err == CL_SUCCESS && cam_cl) {
-        AHardwareBuffer_Desc desc{};
-        AHardwareBuffer_describe(held_frame_.ahb, &desc);
-        const auto layout = YuvBufferLayout::semi_planar_nv21(cam_w, cam_h, static_cast<int>(desc.stride));
-        infer_ok = engine.step_yuv_cl(cam_cl, layout, warp_mat, parsed, &step_t, 0, false, &err);
-        engine.cl().api.clReleaseMemObject(cam_cl);
-      }
-    }
-
-    if (infer_ok) {
-      // Feed bit-perfect stock calibrationd.py logic from real supercombo cameraOdometry pose.
-      // v_ego comes ONLY from real vehicle speed (0.0 m/s without CAN/Panda — NEVER faked from pose prior!).
-      constexpr double kRealVEgoMs = 0.0;
-      engine.calibrator().handle_v_ego(kRealVEgoMs);
-      engine.calibrator().handle_cam_odom(
-          {{parsed.pose_trans[0], parsed.pose_trans[1], parsed.pose_trans[2]}},
-          {{parsed.pose_rot[0], parsed.pose_rot[1], parsed.pose_rot[2]}},
-          {{parsed.pose_trans_std[0], parsed.pose_trans_std[1], parsed.pose_trans_std[2]}});
-      if (engine.calibrator().write_this_cycle()) {
-        engine.calibrator().save_to_file(calib_path);
-      }
-    } else if (!err.empty()) {
-      LP_PIPE_LOGE("Inference step error: %s", err.c_str());
-    }
-
-    // Drain any touch that arrived DURING the ~25 ms OpenCL pass right BEFORE rendering this frame!
-    if (touch_pending_.load(std::memory_order_acquire)) {
-      drain_touches();
-      apply_live_settings();
-      if (!ui.needs_camera_render()) {
-        continue;
-      }
-    }
-
-    const LiveCalibrator::Snapshot csnap_post = engine.calibrator().snapshot();
-    const auto t_gl0 = std::chrono::steady_clock::now();
-    const UiRect cam_rect = ui.get_onroad_camera_rect(renderer.width(), renderer.height());
-    const ScreenTransform st = compute_screen_transform(
-        static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-        cam_w, cam_h, cam_intrinsics, csnap_post.smooth_rpy, true);
-    hud.fps = ema_fps;
-    hud.e2e_ms = ema_e2e_ms;
-    hud.preprocess_ms = ema_pre_ms;
-    hud.inference_ms = ema_inf_ms;
-    hud.gl_ms = ema_gl_ms;
-    hud.dropped = camera.dropped_frames();
-    hud.lane_probs = parsed.lane_line_probs;
-
-    renderer.clear_screen();
-    renderer.render_camera_and_lanes(
-        static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
-        static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-        st, parsed, ui.settings().experimental_mode);
-
-    ScreenTransform ui_st = st;
-    ui_st.sx_bias += cam_rect.x;
-    ui_st.sy_bias += cam_rect.y;
-    ui.render_overlay(renderer.width(), renderer.height(), t_sec, parsed, ui_st, hud, csnap_post, intr_ui);
-    renderer.swap_buffers();
-    if (pending_touch_down_ns > 0) {
-      LP_PIPE_LOGI("Touch-to-swap latency (Onroad-post-inf): %.2f ms",
-                   static_cast<double>(monotonic_ns() - pending_touch_down_ns) / 1e6);
-      pending_touch_down_ns = 0;
-    }
-    const auto t_gl1 = std::chrono::steady_clock::now();
-
-    const int64_t swap_ns = monotonic_ns();
-    const double gl_ms = std::chrono::duration<double, std::milli>(t_gl1 - t_gl0).count();
-    const double e2e_ms = static_cast<double>(swap_ns - held_frame_.acquired_ns) / 1e6;
-
-    if (last_swap_ns > 0) {
-      const double dt_s = static_cast<double>(swap_ns - last_swap_ns) / 1e9;
-      if (dt_s > 0.001) {
-        ema_fps = 0.85 * ema_fps + 0.15 * (1.0 / dt_s);
-      }
-    }
-    last_swap_ns = swap_ns;
-    ema_e2e_ms = (ema_e2e_ms == 0.0) ? e2e_ms : (0.85 * ema_e2e_ms + 0.15 * e2e_ms);
-    ema_pre_ms = (ema_pre_ms == 0.0) ? step_t.preprocess_ms : (0.85 * ema_pre_ms + 0.15 * step_t.preprocess_ms);
-    ema_inf_ms = (ema_inf_ms == 0.0) ? step_t.inference_ms : (0.85 * ema_inf_ms + 0.15 * step_t.inference_ms);
-    ema_gl_ms = (ema_gl_ms == 0.0) ? gl_ms : (0.85 * ema_gl_ms + 0.15 * gl_ms);
-
-    ++log_frames;
-    if (swap_ns - last_log_ns >= 1000000000LL) {
-      const double window_s = static_cast<double>(swap_ns - last_log_ns) / 1e9;
-      const double meas_fps = static_cast<double>(log_frames) / window_s;
-      LP_PIPE_LOGI("LP_BENCH fps=%.2f e2e_ms=%.2f pre_ms=%.2f inf_ms=%.2f gl_ms=%.2f cam=%dx%d mode=%s cal=%d%% drop=%llu lane_probs=[%.2f,%.2f,%.2f,%.2f]",
-                   meas_fps, ema_e2e_ms, ema_pre_ms, ema_inf_ms, ema_gl_ms,
-                   cam_w, cam_h, zero_copy_label, csnap_post.cal_perc,
-                   static_cast<unsigned long long>(camera.dropped_frames()),
-                   parsed.lane_line_probs[0], parsed.lane_line_probs[1],
-                   parsed.lane_line_probs[2], parsed.lane_line_probs[3]);
-      last_log_ns = swap_ns;
-      log_frames = 0;
-    }
+    ctx.heartbeat();
   }
 
-  {
-    std::lock_guard lk(touch_mtx_);
-    active_camera_ = nullptr;
-  }
-  if (held_frame_.image) {
+  if (held_frame) {
     renderer.release_camera_ahb();
-    CameraNdk::release_frame(held_frame_);
+    held_frame.reset();
   }
-  camera.stop();
   ui.destroy();
   renderer.destroy();
-  ANativeWindow_release(window);
-  LP_PIPE_LOGI("NativePipeline worker stopped cleanly");
 }
 
 }  // namespace lp
