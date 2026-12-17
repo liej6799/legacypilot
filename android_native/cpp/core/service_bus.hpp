@@ -1,12 +1,16 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <ctime>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "camera_math.hpp"
@@ -289,6 +293,30 @@ struct GnssMeasurementsMsg {
   bool vel_valid = false;
 };
 
+struct DriverStateMsg {
+  uint32_t frame_id = 0;
+  int64_t frame_mono_time_ns = 0;
+  bool is_rhd = false;
+  float model_execution_time = 0.0f;
+  float dsp_execution_time = 0.0f;
+  std::array<float, 3> face_orientation{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> face_orientation_std{0.0f, 0.0f, 0.0f};
+  std::array<float, 2> face_position{0.0f, 0.0f};
+  std::array<float, 2> face_position_std{0.0f, 0.0f};
+  float face_prob = 0.0f;
+  float left_eye_prob = 0.0f;
+  float right_eye_prob = 0.0f;
+  float left_blink_prob = 0.0f;
+  float right_blink_prob = 0.0f;
+  float sunglasses_prob = 0.0f;
+  float poor_vision = 0.0f;
+  float partial_face = 0.0f;
+  float distracted_pose = 0.0f;
+  float distracted_eyes = 0.0f;
+  float occluded_prob = 0.0f;
+  bool valid = false;
+};
+
 struct DriverMonitoringStateMsg {
   bool face_detected = false;
   bool is_distracted = false;
@@ -542,6 +570,26 @@ struct CanBatchMsg {
   bool valid = true;
 };
 
+struct AndroidLogMsg {
+  uint64_t wall_time_ns = 0;
+  int32_t pid = 0;
+  int32_t tid = 0;
+  uint8_t id = 0;
+  uint8_t priority = 0;
+  std::string tag;
+  std::string message;
+};
+
+struct RoadEncodeMsg {
+  uint64_t stream_id = 0;
+  uint64_t frame_id = 0;
+  int64_t timestamp_eof_ns = 0;
+  uint32_t packet_index = 0;
+  bool keyframe = false;
+  std::vector<uint8_t> parameter_sets;
+  std::vector<uint8_t> data;
+};
+
 struct ManagerStateMsg {
   std::vector<ManagedProcessStatus> processes;
   bool all_critical_running = true;
@@ -553,6 +601,54 @@ struct ManagerStateMsg {
 template <typename T>
 class TopicChannel {
  public:
+  struct RecordedSample {
+    int64_t mono_time_ns;
+    T message;
+  };
+
+  class Recording {
+   public:
+    struct Batch {
+      std::deque<RecordedSample> samples;
+      size_t dropped = 0;
+    };
+
+    explicit Recording(size_t capacity) : capacity_(capacity) {}
+
+    Batch drain() {
+      std::lock_guard lk(mutex_);
+      return std::exchange(batch_, Batch{});
+    }
+
+   private:
+    friend class TopicChannel;
+
+    void push(int64_t mono_time_ns, const T& message) {
+      std::lock_guard lk(mutex_);
+      if (batch_.samples.size() == capacity_) {
+        batch_.samples.pop_front();
+        ++batch_.dropped;
+      }
+      batch_.samples.push_back({mono_time_ns, message});
+    }
+
+    const size_t capacity_;
+    std::mutex mutex_;
+    Batch batch_;
+  };
+
+  std::shared_ptr<Recording> record(size_t capacity) {
+    auto recording = std::make_shared<Recording>(std::max(size_t{1}, capacity));
+    std::lock_guard lk(mtx_);
+    recording_ = recording;
+    return recording;
+  }
+
+  bool is_recording() const {
+    std::lock_guard lk(mtx_);
+    return !recording_.expired();
+  }
+
   void publish(const T& msg) {
     const int64_t now = monotonic_time_ns();
     {
@@ -564,6 +660,7 @@ class TopicChannel {
       }
       last_pub_ns_ = now;
       ++seq_;
+      if (auto recording = recording_.lock()) recording->push(now, msg);
     }
     cv_.notify_all();
   }
@@ -618,6 +715,7 @@ class TopicChannel {
   }
 
  private:
+  std::weak_ptr<Recording> recording_;
   mutable std::mutex mtx_;
   mutable std::condition_variable cv_;
   T data_{};
@@ -648,12 +746,18 @@ struct ServiceBus {
   TopicChannel<PeripheralStateMsg> peripheral_state;
   TopicChannel<GpsLocationMsg> gps_location;
   TopicChannel<GnssMeasurementsMsg> gnss_measurements;
+  TopicChannel<DriverStateMsg> driver_state;
   TopicChannel<DriverMonitoringStateMsg> driver_monitoring_state;
   TopicChannel<ClocksMsg> clocks;
   TopicChannel<UbloxRawMsg> ublox_raw;
   TopicChannel<ProcLogMsg> proc_log;
   TopicChannel<CanBatchMsg> can_rx;
   TopicChannel<CanBatchMsg> sendcan;
+  TopicChannel<AndroidLogMsg> android_log;
+  TopicChannel<std::string> log_message;
+  TopicChannel<std::string> error_log_message;
+  TopicChannel<RoadEncodeMsg> road_encode;
+  std::atomic<bool> road_encoder_active{false};
   TopicChannel<ManagerStateMsg> manager_state;
 
   void wake_all() {
@@ -677,12 +781,17 @@ struct ServiceBus {
     peripheral_state.wake_all();
     gps_location.wake_all();
     gnss_measurements.wake_all();
+    driver_state.wake_all();
     driver_monitoring_state.wake_all();
     clocks.wake_all();
     ublox_raw.wake_all();
     proc_log.wake_all();
     can_rx.wake_all();
     sendcan.wake_all();
+    android_log.wake_all();
+    log_message.wake_all();
+    error_log_message.wake_all();
+    road_encode.wake_all();
     manager_state.wake_all();
   }
 };

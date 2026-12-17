@@ -288,7 +288,7 @@ bool GlRenderer::init_offscreen_pbuffer(std::string* err_out) {
   return true;
 }
 
-bool GlRenderer::init_egl(ANativeWindow* window, std::string* err_out) {
+bool GlRenderer::init_egl(ANativeWindow* window, std::string* err_out, bool recordable) {
   destroy();
   is_offscreen_ = false;
 
@@ -298,17 +298,18 @@ bool GlRenderer::init_egl(ANativeWindow* window, std::string* err_out) {
     return false;
   }
 
-  const EGLint cfg_attribs[] = {
+  std::vector<EGLint> cfg_attribs = {
       EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
       EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
       EGL_RED_SIZE, 8,
       EGL_GREEN_SIZE, 8,
       EGL_BLUE_SIZE, 8,
       EGL_ALPHA_SIZE, 8,
-      EGL_NONE,
   };
+  if (recordable) cfg_attribs.insert(cfg_attribs.end(), {EGL_RECORDABLE_ANDROID, EGL_TRUE});
+  cfg_attribs.push_back(EGL_NONE);
   EGLint num_cfg = 0;
-  if (!eglChooseConfig(display_, cfg_attribs, &config_, 1, &num_cfg) || num_cfg < 1) {
+  if (!eglChooseConfig(display_, cfg_attribs.data(), &config_, 1, &num_cfg) || num_cfg < 1) {
     if (err_out) *err_out = "eglChooseConfig failed";
     destroy();
     return false;
@@ -335,7 +336,16 @@ bool GlRenderer::init_egl(ANativeWindow* window, std::string* err_out) {
     return false;
   }
 
-  eglSwapInterval(display_, 1);
+  eglSwapInterval(display_, recordable ? 0 : 1);
+  if (recordable) {
+    eglPresentationTimeANDROID_ = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(
+        eglGetProcAddress("eglPresentationTimeANDROID"));
+    if (!eglPresentationTimeANDROID_) {
+      if (err_out) *err_out = "Missing EGL_ANDROID_presentation_time";
+      destroy();
+      return false;
+    }
+  }
   eglQuerySurface(display_, surface_, EGL_WIDTH, &fb_w_);
   eglQuerySurface(display_, surface_, EGL_HEIGHT, &fb_h_);
 
@@ -626,6 +636,13 @@ void GlRenderer::swap_buffers() {
   eglSwapBuffers(display_, surface_);
 }
 
+bool GlRenderer::swap_recording_buffer(int64_t timestamp_ns) {
+  if (!eglPresentationTimeANDROID_ || !eglPresentationTimeANDROID_(display_, surface_, timestamp_ns)) return false;
+  // Complete the texture read before returning the camera buffer to ImageReader.
+  glFinish();
+  return eglSwapBuffers(display_, surface_) == EGL_TRUE;
+}
+
 void GlRenderer::render_camera_and_lanes(int vx, int vy, int vw, int vh,
                                          const ScreenTransform& st,
                                          const ParsedDrivingOutput& model_out,
@@ -906,6 +923,7 @@ void GlRenderer::destroy() {
     display_ = EGL_NO_DISPLAY;
   }
   is_offscreen_ = false;
+  eglPresentationTimeANDROID_ = nullptr;
   cl_ = nullptr;
 }
 

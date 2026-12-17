@@ -53,7 +53,7 @@ void CameraNdk::handle_new_image(AImageReader* reader) {
   if (st != AMEDIA_OK || !img) return;
 
   AHardwareBuffer* ahb = nullptr;
-  if (AImage_getHardwareBuffer(img, &ahb) != AMEDIA_OK || !ahb) {
+  if (!cpu_yuv_ && (AImage_getHardwareBuffer(img, &ahb) != AMEDIA_OK || !ahb)) {
     AImage_delete(img);
     return;
   }
@@ -72,6 +72,10 @@ void CameraNdk::handle_new_image(AImageReader* reader) {
 
   {
     std::lock_guard lk(mtx_);
+    if (!running_.load(std::memory_order_acquire)) {
+      AImage_delete(nf.image);
+      return;
+    }
     if (has_latest_ && latest_.image) {
       AImage_delete(latest_.image);
       dropped_frames_.fetch_add(1, std::memory_order_relaxed);
@@ -129,7 +133,15 @@ std::vector<CameraInfo> CameraNdk::enumerate_cameras() {
 
 bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* err_out,
                       const std::string& preferred_camera_id) {
+  return open(target_w, target_h, target_fps, err_out, preferred_camera_id) &&
+         start_capture(err_out);
+}
+
+bool CameraNdk::open(int target_w, int target_h, int target_fps, std::string* err_out,
+                     const std::string& preferred_camera_id, bool cpu_yuv) {
   stop();
+  cpu_yuv_ = cpu_yuv;
+  const int stream_format = cpu_yuv ? AIMAGE_FORMAT_YUV_420_888 : AIMAGE_FORMAT_PRIVATE;
 
   manager_ = ACameraManager_create();
   if (!manager_) {
@@ -158,6 +170,13 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
         }
       }
     }
+  }
+
+  if (selected_id.empty() && cpu_yuv) {
+    if (err_out) *err_out = "Front camera is unavailable";
+    ACameraManager_deleteCameraIdList(id_list);
+    stop();
+    return false;
   }
 
   if (selected_id.empty()) {
@@ -204,7 +223,7 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
         const int32_t w = configs.data.i32[i + 1];
         const int32_t h = configs.data.i32[i + 2];
         const int32_t is_input = configs.data.i32[i + 3];
-        if (is_input != 0 || fmt != AIMAGE_FORMAT_PRIVATE) continue;
+        if (is_input != 0 || fmt != stream_format) continue;
         if (w < 640 || h < 480) continue;
 
         if (w == target_w && h == target_h) {
@@ -235,7 +254,10 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
         const int32_t rmax = fps_ranges.data.i32[i + 1];
         LP_LOGI("Camera FPS range candidate: [%d, %d]", rmin, rmax);
         int prio = 1000 + std::abs(rmax - target_fps) * 10 + std::abs(rmin - target_fps);
-        if (rmin == target_fps && rmax == target_fps) {
+        if (cpu_yuv) {
+          prio = rmin == rmax && rmin >= target_fps ? rmax - target_fps
+                                                  : 1000 + std::abs(rmax - target_fps);
+        } else if (rmin == target_fps && rmax == target_fps) {
           prio = 0;  // Exact [20, 20]
         } else if (rmin == 60 && rmax == 60) {
           prio = 1;  // Fixed 60 Hz -> exact 20.00 Hz (every 3rd frame)
@@ -276,7 +298,9 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
   width_ = best_w;
   height_ = best_h;
   actual_fps_ = fps_max;
-  LP_LOGI("Opening back camera %s: %dx%d fps=[%d,%d] orient=%d fx=%.1f fy=%.1f",
+  fps_range_[0] = fps_min;
+  fps_range_[1] = fps_max;
+  LP_LOGI("Opening camera %s: %dx%d fps=[%d,%d] orient=%d fx=%.1f fy=%.1f",
           selected_id.c_str(), width_, height_, fps_min, fps_max, sensor_orientation_,
           intrinsics_(0, 0), intrinsics_(1, 1));
 
@@ -284,8 +308,9 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
   // This negotiates the native GPU format (e.g., Qualcomm UBWC NV12 / Mali AFBC) with exact
   // Cb/Cr chroma ordering matching GL_TEXTURE_EXTERNAL_OES (avoids Qualcomm YUV_420_888 NV21/NV12 UV swap!).
   // 8 images so camerad, modeld, and ui can concurrently hold refcounted zero-copy frames safely
-  const uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
-  const media_status_t rst = AImageReader_newWithUsage(width_, height_, AIMAGE_FORMAT_PRIVATE, usage, 8, &reader_);
+  const uint64_t usage = cpu_yuv ? AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN : AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+  const media_status_t rst = AImageReader_newWithUsage(width_, height_, stream_format,
+                                                       usage, cpu_yuv ? 4 : 8, &reader_);
   if (rst != AMEDIA_OK || !reader_) {
     if (err_out) *err_out = "AImageReader_newWithUsage failed: " + std::to_string(rst);
     stop();
@@ -303,6 +328,15 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
     return false;
   }
 
+  return true;
+}
+
+bool CameraNdk::start_capture(std::string* err_out) {
+  if (!device_ || !reader_window_) {
+    if (err_out) *err_out = "Camera has not been opened";
+    stop();
+    return false;
+  }
   ACaptureSessionOutputContainer_create(&output_container_);
   ACaptureSessionOutput_create(reader_window_, &session_output_);
   ACaptureSessionOutputContainer_add(output_container_, session_output_);
@@ -315,14 +349,13 @@ bool CameraNdk::start(int target_w, int target_h, int target_fps, std::string* e
     return false;
   }
 
-  if (ACameraDevice_createCaptureRequest(device_, TEMPLATE_RECORD, &capture_request_) != ACAMERA_OK || !capture_request_) {
+  if (ACameraDevice_createCaptureRequest(device_, cpu_yuv_ ? TEMPLATE_PREVIEW : TEMPLATE_RECORD, &capture_request_) != ACAMERA_OK || !capture_request_) {
     if (err_out) *err_out = "ACameraDevice_createCaptureRequest failed";
     stop();
     return false;
   }
 
-  const int32_t fps_pair[2] = {fps_min, fps_max};
-  ACaptureRequest_setEntry_i32(capture_request_, ACAMERA_CONTROL_AE_TARGET_FPS_RANGE, 2, fps_pair);
+  ACaptureRequest_setEntry_i32(capture_request_, ACAMERA_CONTROL_AE_TARGET_FPS_RANGE, 2, fps_range_);
   const uint8_t af_mode = ACAMERA_CONTROL_AF_MODE_CONTINUOUS_VIDEO;
   ACaptureRequest_setEntry_u8(capture_request_, ACAMERA_CONTROL_AF_MODE, 1, &af_mode);
   const uint8_t ae_mode = ACAMERA_CONTROL_AE_MODE_ON;
@@ -373,6 +406,12 @@ void CameraNdk::stop() {
     device_ = nullptr;
   }
   if (reader_) {
+    {
+      std::lock_guard lk(mtx_);
+      if (latest_.image) AImage_delete(latest_.image);
+      latest_ = {};
+      has_latest_ = false;
+    }
     AImageReader_delete(reader_);
     reader_ = nullptr;
     reader_window_ = nullptr;
@@ -382,12 +421,6 @@ void CameraNdk::stop() {
     manager_ = nullptr;
   }
 
-  std::lock_guard lk(mtx_);
-  if (has_latest_ && latest_.image) {
-    AImage_delete(latest_.image);
-  }
-  latest_ = {};
-  has_latest_ = false;
 }
 
 void CameraNdk::wake() {

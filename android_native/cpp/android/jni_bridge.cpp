@@ -109,6 +109,20 @@ Java_com_legacypilot_nativeapp_MainActivity_nativeOnGpsLocation(
 }
 
 JNIEXPORT void JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeSetDisplayRotation(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jint degrees) {
+  auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);
+  if (pipe) pipe->set_display_rotation(degrees);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_legacypilot_nativeapp_MainActivity_nativeRoutesUploadAllowed(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+  const auto* pipe = reinterpret_cast<const lp::NativePipeline*>(handle);
+  return pipe && pipe->routes_upload_allowed() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_com_legacypilot_nativeapp_MainActivity_nativeDestroy(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
   auto* pipe = reinterpret_cast<lp::NativePipeline*>(handle);

@@ -52,6 +52,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private var nativeHandle: Long = 0L
+    private val uploadLifecycle = Any()
+    private var routeUploader: RouteUploader? = null
     private var surfaceView: SurfaceView? = null
     private var pendingSurface: Surface? = null
     private var pendingW: Int = 0
@@ -165,6 +167,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
         setupPandaUsbHost()
         setupOptionalGpsHost()
+        routeUploader = RouteUploader(this) {
+            synchronized(uploadLifecycle) {
+                nativeHandle != 0L && nativeRoutesUploadAllowed(nativeHandle)
+            }
+        }
     }
 
     private fun setupOptionalGpsHost() {
@@ -294,6 +301,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         pendingW = width
         pendingH = height
         if (pipelineStarted && nativeHandle != 0L) {
+            nativeSetDisplayRotation(nativeHandle, (display?.rotation ?: Surface.ROTATION_90) * 90)
             nativeOnSurfaceChanged(nativeHandle, width, height)
         } else {
             tryStartNativePipeline()
@@ -318,9 +326,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         closePandaUsb()
         try { locationManager?.removeUpdates(gpsListener) } catch (_: Throwable) {}
         locationManager = null
-        if (nativeHandle != 0L) {
-            nativeDestroy(nativeHandle)
-            nativeHandle = 0L
+        routeUploader?.close()
+        synchronized(uploadLifecycle) {
+            if (nativeHandle != 0L) {
+                nativeDestroy(nativeHandle)
+                nativeHandle = 0L
+            }
         }
     }
 
@@ -329,6 +340,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         if (pipelineStarted || nativeHandle == 0L) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         pipelineStarted = true
+        nativeSetDisplayRotation(nativeHandle, (display?.rotation ?: Surface.ROTATION_90) * 90)
         nativeOnSurfaceReady(nativeHandle, surf, pendingW, pendingH)
     }
 
@@ -345,5 +357,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         acc: Double, vAcc: Double, spdAcc: Double, brgAcc: Double,
         flags: Int, unixTsMs: Long
     )
+    private external fun nativeSetDisplayRotation(handle: Long, degrees: Int)
+    private external fun nativeRoutesUploadAllowed(handle: Long): Boolean
     private external fun nativeDestroy(handle: Long)
 }

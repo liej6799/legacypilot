@@ -9,7 +9,7 @@ Run: python3 android_native/tools/scan_stock_gaps.py
 
 import re
 
-from dump_manager_inventory import CONFIG, MERGED, ROOT, android_registrations, commented_processes, stock_processes
+from dump_manager_inventory import APP_MANAGED, CONFIG, MERGED, ROOT, android_registrations, commented_processes, stock_processes
 
 ANDROID_CPP = ROOT / "android_native" / "cpp"
 PIPE_TXT = (ANDROID_CPP / "android" / "pipeline.cpp").read_text(errors="ignore")
@@ -26,12 +26,16 @@ def check_processes():
     android = android_registrations()
     direct = names & android.keys()
     merged = {name for name, host in MERGED.items() if name in names and host in android}
-    have = sorted(direct | merged)
+    app_managed = {name for name, (source, _) in APP_MANAGED.items() if name in names and (ROOT / source).is_file()}
+    have = sorted(direct | merged | app_managed)
     miss = sorted(names - set(have))
     print(f"[PROCESSES] {len(have)}/{len(names)} registered stock entries represented "
-          f"({len(direct)} direct, {len(merged)} merged, {len(miss)} without a service)")
+          f"({len(direct)} direct, {len(merged)} merged, {len(app_managed)} app-managed, {len(miss)} without a service)")
     print(f"  - Remaining: {', '.join(miss)}")
     print(f"  - Commented-out stock declarations: {len(list(commented_processes()))}")
+    extra = sorted(android.keys() - names)
+    if extra:
+        print(f"  - Android threads outside the stock registry: {', '.join(extra)}")
     return have, miss
 
 
@@ -63,7 +67,8 @@ def check_core_gaps():
         ("safety_model", "safety_declarations.h::{ALT_EXP_*, GET_BYTE, GET_BYTES, GET_BIT, GET_FLAG}", "ALT_EXP_" in PORT_TXT or "kAltExp" in PORT_TXT),
         ("pandad", "pandad.py::{flash_panda, PandaDFU recovery}", "flash_panda" in PORT_TXT),
         ("pandad", "pandad.py::read_panda_logs()", "read_panda_logs" in PORT_TXT),
-        ("pandad", "boardd.cc::pigeon_thread() live GPS serial hook + Pigeon::{init, send_with_ack, wait_for_ack}", "PigeonUbx::init" in PIPE_TXT and "send_with_ack" in PORT_TXT),
+        ("pigeond", "Managed Panda GPS serial capture and UBX ACK handling",
+         "thread_pigeond" in PIPE_TXT and "bus_.ublox_raw.publish" in PIPE_TXT and "wait_for_reply" in PORT_TXT),
         ("pandad", "boardd.cc::peripheral_control_tick() wired live inside thread_pandad", "peripheral_control_tick" in PIPE_TXT),
         ("pandad", "boardd.cc::apply_safety_config() (safety_setter_thread) wired live inside thread_pandad", "apply_safety_config" in PIPE_TXT),
         ("pandad", "Multi-Panda USB attachment (bus_offset 0, 4, ...)", "bus_offset_ =" in PORT_TXT and "vector<std::unique_ptr<PandaDaemon>>" in PIPE_TXT),

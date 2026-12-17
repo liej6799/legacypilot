@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <span>
 #include <vector>
 
 #if defined(__linux__) || defined(__ANDROID__)
@@ -583,11 +584,12 @@ class PandaDevice {
   }
 
   // Raw control/bulk pass-through for Pigeon GPS serial (stock QCOM panda.cc:344-354)
-  int raw_control_write(uint8_t req, uint16_t p1, uint16_t p2) {
-    return handle_ ? handle_->control_write(req, p1, p2) : -ENODEV;
+  int raw_control_write(uint8_t req, uint16_t p1, uint16_t p2, unsigned int timeout_ms = 200) {
+    return handle_ ? handle_->control_write(req, p1, p2, timeout_ms) : -ENODEV;
   }
-  int raw_control_read(uint8_t req, uint16_t p1, uint16_t p2, uint8_t* data, uint16_t len) {
-    return handle_ ? handle_->control_read(req, p1, p2, data, len) : -ENODEV;
+  int raw_control_read(uint8_t req, uint16_t p1, uint16_t p2, uint8_t* data, uint16_t len,
+                       unsigned int timeout_ms = 200) {
+    return handle_ ? handle_->control_read(req, p1, p2, data, len, timeout_ms) : -ENODEV;
   }
   int raw_bulk_write(uint8_t ep, uint8_t* data, int len) {
     return handle_ ? handle_->bulk_write(ep, data, len) : 0;
@@ -928,25 +930,33 @@ class PigeonUbx {
     return out;
   }
 
-  static void set_power(PandaDevice& panda, bool power) {
-    panda.raw_control_write(0xd9, power ? 1U : 0U, 0U);
+  static bool set_power(PandaDevice& panda, bool power) {
+    return panda.raw_control_write(0xd9, power ? 1U : 0U, 0U, 20) >= 0;
   }
 
-  static void set_baud(PandaDevice& panda, int baud) {
-    panda.raw_control_write(0xe2, 1U, static_cast<uint16_t>(baud / 300));
+  static bool set_baud(PandaDevice& panda, int baud) {
+    return panda.raw_control_write(0xe2, 1U, 0U, 20) >= 0 &&
+           panda.raw_control_write(0xe4, 1U, static_cast<uint16_t>(baud / 300), 20) >= 0;
   }
 
   static std::string receive_serial(PandaDevice& panda) {
-    uint8_t buf[64] = {0};
-    int n = panda.raw_control_read(0xe0, 1U, 0U, buf, sizeof(buf));
-    if (n <= 0) return {};
-    return std::string(reinterpret_cast<const char*>(buf), static_cast<size_t>(n));
+    uint8_t buf[64] = {};
+    const int size = panda.raw_control_read(0xe0, 1U, 0U, buf, sizeof(buf), 20);
+    if (size <= 0) return {};
+    return std::string(reinterpret_cast<const char*>(buf), static_cast<size_t>(size));
   }
 
-  static bool send_serial(PandaDevice& panda, const std::vector<uint8_t>& pkt) {
-    if (pkt.empty()) return false;
-    std::vector<uint8_t> buf = pkt;
-    return panda.raw_bulk_write(kPandaEpSerialTx, buf.data(), static_cast<int>(buf.size())) > 0;
+  static bool send_serial(PandaDevice& panda, std::span<const uint8_t> packet) {
+    if (packet.empty()) return false;
+    uint8_t usb_packet[33] = {1U};  // Panda serial endpoint prefixes each chunk with UART 1.
+    while (!packet.empty()) {
+      const size_t size = std::min(packet.size(), sizeof(usb_packet) - 1);
+      std::memcpy(usb_packet + 1, packet.data(), size);
+      if (panda.raw_bulk_write(kPandaEpSerialTx, usb_packet, static_cast<int>(size + 1)) !=
+          static_cast<int>(size + 1)) return false;
+      packet = packet.subspan(size);
+    }
+    return true;
   }
 
   static bool wait_for_ack(PandaDevice& panda, uint8_t cls, uint8_t id, int max_polls = 20) {
@@ -1018,7 +1028,7 @@ class PandaDaemon {
   static constexpr int kCutoffIl = 400;
   static constexpr int kSaturateIl = 1000;
 
-  explicit PandaDaemon(std::unique_ptr<PandaDevice> panda)
+  explicit PandaDaemon(std::shared_ptr<PandaDevice> panda)
       : panda_(std::move(panda)), integ_lines_filter_(0.0, 30.0, 0.05) {}
 
   bool connected() const noexcept { return panda_ && panda_->connected(); }
@@ -1284,7 +1294,7 @@ class PandaDaemon {
   }
 
  private:
-  std::unique_ptr<PandaDevice> panda_;
+  std::shared_ptr<PandaDevice> panda_;
   CanMonitor can_mon_;
   FirstOrderFilter integ_lines_filter_;
   std::vector<PandaCanFrame> rx_scratch_;

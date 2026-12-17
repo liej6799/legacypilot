@@ -339,8 +339,16 @@ class ProcessManager {
     if (const char* env = std::getenv("BLOCK")) add_blocked(blocked, env);
     if (const auto param = params_.get("BLOCK")) add_blocked(blocked, *param);
     if (std::getenv("NOBOARD") || params_.get_bool("NOBOARD")) blocked.insert("pandad");
-    if (!params_.get_bool("dp_logging", true)) blocked.insert("proclogd");
-    if (params_.get_bool("dp_no_gps_ctrl")) blocked.insert("ubloxd");
+    if (!params_.get_bool("dp_logging", true)) {
+      blocked.insert("loggerd");
+      blocked.insert("logcatd");
+      blocked.insert("proclogd");
+      blocked.insert("encoderd");
+    }
+    if (params_.get_bool("dp_no_gps_ctrl")) {
+      blocked.insert("pigeond");
+      blocked.insert("ubloxd");
+    }
     const bool driver_view = driver_view_requested_.load(std::memory_order_acquire) ||
                              params_.get_bool("IsDriverViewEnabled");
 
@@ -374,8 +382,10 @@ class ProcessManager {
       state.processes.reserve(procs_.size());
       for (const auto& proc : procs_) {
         auto status = proc->get_state();
-        if ((status.should_be_running && (!status.running || !status.watchdog_ok)) ||
-            (status.running && proc->timed_out())) {
+        const bool failed = (status.should_be_running && (!status.running || !status.watchdog_ok)) ||
+                            (status.running && proc->timed_out());
+        // Stock controlsd excludes the route writer and encoder from processNotRunning.
+        if (failed && status.name != "loggerd" && status.name != "encoderd") {
           state.all_critical_running = false;
         }
         state.processes.push_back(std::move(status));

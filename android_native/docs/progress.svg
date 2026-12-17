@@ -109,7 +109,7 @@
     <rect x="32.0" y="406.0" width="285.3" height="4" rx="2" fill="#21262d"/>
     <rect x="32.0" y="406.0" width="285.3" height="4" rx="2" fill="#2ea043"/>
     <rect x="32.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] managerd :: MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s) — Bit-Exact</title></rect>
-    <rect x="50.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] managerd :: ThreadPolicy: always_run, only_onroad, only_offroad — Bit-Exact</title></rect>
+    <rect x="50.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[MACRO] managerd :: ThreadPolicy: always_run, only_onroad, only_offroad, driverview, ublox — Bit-Exact</title></rect>
     <rect x="68.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] managerd :: ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz} — Bit-Exact</title></rect>
     <rect x="86.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] managerd :: ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg} — Bit-Exact</title></rect>
     <rect x="104.0" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] managerd :: ensure_running + manager_thread + manager_cleanup — Bit-Exact</title></rect>
@@ -126,7 +126,7 @@
     <rect x="375.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[STATE] ui :: UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib} — Bit-Exact</title></rect>
     <rect x="393.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: GlRenderer EGL window + offscreen Pbuffer context — Bit-Exact</title></rect>
     <rect x="411.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: HarfBuzz OpenType GPOS kerning atlas + text layout — Bit-Exact</title></rect>
-    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (18-thread 2x9 grid), DM face icon — Bit-Exact</title></rect>
+    <rect x="429.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (managed-service status), DM face icon — Bit-Exact</title></rect>
     <rect x="447.3" y="420.0" width="15" height="15" rx="2.5" fill="#2ea043"><title>[FUNC] ui :: Render uiPlan MPC trajectory path — Bit-Exact</title></rect>
   </g>
   <g>

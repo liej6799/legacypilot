@@ -29,3 +29,21 @@ add_executable(test_core_parity
 )
 
 target_link_libraries(test_core_parity PRIVATE lp_core)
+
+find_package(Threads REQUIRED)
+add_executable(test_pigeon_stats EXCLUDE_FROM_ALL tests/test_pigeon_stats.cpp)
+target_include_directories(test_pigeon_stats PRIVATE cpp/core)
+target_link_libraries(test_pigeon_stats PRIVATE Threads::Threads)
+
+option(LP_BUILD_LOGGER_TEST "Build the native route logging integration test" OFF)
+if(LP_BUILD_LOGGER_TEST)
+    add_subdirectory(cpp/cereal cereal)
+    add_executable(test_route_logger
+        tests/test_route_logger.cpp
+        cpp/core/logger_service.cpp
+        cpp/core/logmessage_service.cpp
+        ../third_party/json11/json11.cpp
+    )
+    target_include_directories(test_route_logger PRIVATE cpp/core cpp/android ../third_party/json11)
+    target_link_libraries(test_route_logger PRIVATE lp_cereal Threads::Threads)
+endif()

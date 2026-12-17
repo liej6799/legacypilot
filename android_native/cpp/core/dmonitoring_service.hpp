@@ -88,28 +88,6 @@ class RunningStatFilter {
 // ============================================================================
 // Exact port of selfdrive/hybrid_modeld/models/dmonitoring.{h,cc}
 // ============================================================================
-struct DriverStateMsg {
-  uint32_t frame_id = 0;
-  float model_execution_time = 0.0f;
-  float dsp_execution_time = 0.0f;
-  std::array<float, 3> face_orientation{0.0f, 0.0f, 0.0f};
-  std::array<float, 3> face_orientation_std{0.0f, 0.0f, 0.0f};
-  std::array<float, 2> face_position{0.0f, 0.0f};
-  std::array<float, 2> face_position_std{0.0f, 0.0f};
-  float face_prob = 0.0f;
-  float left_eye_prob = 0.0f;
-  float right_eye_prob = 0.0f;
-  float left_blink_prob = 0.0f;
-  float right_blink_prob = 0.0f;
-  float sunglasses_prob = 0.0f;
-  float poor_vision = 0.0f;
-  float partial_face = 0.0f;
-  float distracted_pose = 0.0f;
-  float distracted_eyes = 0.0f;
-  float occluded_prob = 0.0f;
-  bool valid = false;
-};
-
 class DMonitoringModelParser {
  public:
   static constexpr int kOutputSize = 39;
@@ -540,6 +518,14 @@ class DriverStatus {
     for (auto e : evs) msg.events.push_back(static_cast<uint16_t>(e));
     msg.valid = true;
     return msg;
+  }
+
+  void clear_model_observation() noexcept {
+    face_detected_ = false;
+    face_partial_ = false;
+    driver_distracted_ = false;
+    pose_.low_std = false;
+    set_timers(false);
   }
 
   const DriverMonitorSettings& settings() const noexcept { return settings_; }

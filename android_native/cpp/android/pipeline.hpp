@@ -28,6 +28,7 @@
 #include "../core/torque_service.hpp"
 #include "../core/ublox_service.hpp"
 #include "camera_ndk.hpp"
+#include "driver_monitoring_model.hpp"
 #include "gl_renderer.hpp"
 #include "sensor_ndk.hpp"
 #include "sound_ndk.hpp"
@@ -113,6 +114,8 @@ class NativePipeline {
                        double speed_acc, double bearing_acc,
                        uint32_t flags, int64_t unix_ts_ms);
   void stop();
+  bool routes_upload_allowed() const;
+  void set_display_rotation(int degrees) noexcept { display_rotation_.store(degrees); }
 
  private:
   bool load_model_bytes(std::vector<uint8_t>& out_bytes, std::string* err_out);
@@ -133,10 +136,17 @@ class NativePipeline {
   void thread_radard(ThreadContext& ctx);
   void thread_plannerd(ThreadContext& ctx);
   void thread_controlsd(ThreadContext& ctx);
+  void thread_dmonitoringmodeld(ThreadContext& ctx);
   void thread_dmonitoringd(ThreadContext& ctx);
   void thread_clocksd(ThreadContext& ctx);
+  void thread_pigeond(ThreadContext& ctx);
   void thread_ubloxd(ThreadContext& ctx);
+  void thread_statsd(ThreadContext& ctx);
   void thread_proclogd(ThreadContext& ctx);
+  void thread_loggerd(ThreadContext& ctx);
+  void thread_encoderd(ThreadContext& ctx);
+  void thread_logcatd(ThreadContext& ctx);
+  void thread_logmessaged(ThreadContext& ctx);
   void thread_deleter(ThreadContext& ctx);
   void thread_ui(ThreadContext& ctx, ANativeWindow* window, int init_w, int init_h);
 
@@ -151,7 +161,11 @@ class NativePipeline {
   ANativeWindow* window_ = nullptr;
   std::unique_ptr<ProcessManager> manager_;
   ServiceBus bus_;
+  TopicChannel<std::shared_ptr<PandaDevice>> pigeon_device_;
+  std::atomic<int64_t> pigeon_last_fix_ns_{0};
   VisionFrameHub frame_hub_;
+  TopicChannel<std::shared_ptr<const DriverCameraFrame>> driver_frames_;
+  std::atomic<int> display_rotation_{90};
 
   std::atomic<int> pending_w_{0};
   std::atomic<int> pending_h_{0};

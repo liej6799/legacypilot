@@ -10,6 +10,7 @@ set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 set(GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../generated")
 set(ACADOS_INC "${REPO_ROOT}/third_party/acados/include")
 set(ACADOS_ARM64_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/acados_arm64/lib")
+add_subdirectory(../cereal cereal)
 
 # Create isolated Eigen3 include directory (never expose host /usr/include to NDK!)
 set(EIGEN_INC_DIR "${CMAKE_CURRENT_BINARY_DIR}/eigen_inc")
@@ -78,12 +79,31 @@ target_include_directories(lp_solvers PUBLIC
 )
 target_compile_options(lp_solvers PRIVATE -O3 -fPIC -Wno-unused -Wno-sign-compare)
 
+include(FetchContent)
+FetchContent_Declare(lp_onnxruntime
+    URL https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/onnxruntime-android-1.23.2.aar
+    URL_HASH SHA256=82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827
+)
+FetchContent_MakeAvailable(lp_onnxruntime)
+add_library(lp_onnxruntime SHARED IMPORTED)
+set_target_properties(lp_onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${lp_onnxruntime_SOURCE_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${lp_onnxruntime_SOURCE_DIR}/headers"
+)
+
 add_library(legacypilot_native SHARED
     ../core/cl_loader.cpp
     ../core/cl_preprocess.cpp
     ../core/thneed_runner.cpp
+    ../core/logger_service.cpp
+    ../core/logmessage_service.cpp
+    ${REPO_ROOT}/third_party/json11/json11.cpp
     camera_ndk.cpp
+    driver_monitoring_model.cpp
     sensor_ndk.cpp
+    logcat_service.cpp
+    native_log_capture.cpp
+    road_encoder.cpp
     sound_ndk.cpp
     gl_renderer.cpp
     ui_canvas.cpp
@@ -97,6 +117,7 @@ target_compile_definitions(legacypilot_native PRIVATE LP_USE_ACADOS_MPC=1)
 target_include_directories(legacypilot_native PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../core
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${REPO_ROOT}/third_party/json11
     ${EIGEN_INC_DIR}
 )
 
@@ -130,6 +151,8 @@ target_link_libraries(legacypilot_native PRIVATE
     ${ACADOS_ARM64_LIB}/libacados.a
     ${ACADOS_ARM64_LIB}/libhpipm.a
     ${ACADOS_ARM64_LIB}/libblasfeo.a
+    lp_cereal
+    lp_onnxruntime
     ${LOG_LIB}
     ${ANDROID_LIB}
     ${EGL_LIB}

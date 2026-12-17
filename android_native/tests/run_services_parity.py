@@ -271,14 +271,20 @@ int test_manager_config(const std::string& params_dir) {
   mgr.register_thread("pandad", lp::ThreadPolicy::AlwaysRun, run);
   mgr.register_thread("deleter", lp::ThreadPolicy::AlwaysRun, run);
   mgr.register_thread("proclogd", lp::ThreadPolicy::OnlyOnroad, run);
+  mgr.register_thread("loggerd", lp::ThreadPolicy::OnlyOnroad, run);
+  mgr.register_thread("logcatd", lp::ThreadPolicy::OnlyOnroad, run);
+  mgr.register_thread("encoderd", lp::ThreadPolicy::OnlyOnroad, run);
   mgr.register_thread("camerad", lp::ThreadPolicy::DriverView, run);
+  mgr.register_thread("pigeond", lp::ThreadPolicy::Ublox, run);
   mgr.register_thread("ubloxd", lp::ThreadPolicy::Ublox, run);
+  mgr.register_thread("statsd", lp::ThreadPolicy::AlwaysRun, run);
 
   lp::DeviceStateMsg device{};
   device.started = false;
   bus.device_state.publish(device);
   mgr.start();
-  if (!process_status(mgr, "pandad").running || !params.get_bool("IsOffroad")) return 1;
+  if (!process_status(mgr, "pandad").running || !process_status(mgr, "statsd").running ||
+      process_status(mgr, "pigeond").running || !params.get_bool("IsOffroad")) return 1;
   if (process_status(mgr, "camerad").running || process_status(mgr, "proclogd").running) return 2;
   if (!params.put_bool("IsDriverViewEnabled", true) ||
       !wait_for_manager([&] { return process_status(mgr, "camerad").running; })) return 3;
@@ -289,12 +295,18 @@ int test_manager_config(const std::string& params_dir) {
   device.started = true;
   bus.device_state.publish(device);
   if (!wait_for_manager([&] {
-        return process_status(mgr, "ubloxd").running && process_status(mgr, "proclogd").running &&
+        return process_status(mgr, "pigeond").running && process_status(mgr, "ubloxd").running &&
+               process_status(mgr, "proclogd").running &&
+               process_status(mgr, "loggerd").running && process_status(mgr, "logcatd").running &&
+               process_status(mgr, "encoderd").running &&
                params.get_bool("IsOnroad") && !params.get_bool("IsOffroad");
       })) return 4;
   if (!params.put_bool("dp_logging", false) || !params.put_bool("dp_no_gps_ctrl", true) ||
       !wait_for_manager([&] {
-        return !process_status(mgr, "proclogd").running && !process_status(mgr, "ubloxd").running &&
+        return !process_status(mgr, "proclogd").running && !process_status(mgr, "pigeond").running &&
+               !process_status(mgr, "ubloxd").running &&
+               !process_status(mgr, "loggerd").running && !process_status(mgr, "logcatd").running &&
+               !process_status(mgr, "encoderd").running &&
                process_status(mgr, "deleter").running;
       })) return 5;
   if (!params.put_bool("NOBOARD", true) || !params.put("BLOCK", "camerad,deleter") ||

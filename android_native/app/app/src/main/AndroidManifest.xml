@@ -2,15 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-feature android:name="android.hardware.camera" android:required="true" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:glEsVersion="0x00030002" android:required="true" />
 
     <application
+        android:name=".LegacyPilotApplication"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:label="LegacyPilot Native"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
         <!-- Permit Android 12+ linker namespace to dlopen vendor OpenCL / Mali driver -->

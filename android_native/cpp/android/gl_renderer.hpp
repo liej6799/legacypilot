@@ -47,7 +47,7 @@ class GlRenderer {
 
   bool init(ANativeWindow* window, ClDeviceContext& cl, std::string* err_out = nullptr);
   // Split init so StockUi boot spinner can render immediately while OpenCL loads supercombo.thneed
-  bool init_egl(ANativeWindow* window, std::string* err_out = nullptr);
+  bool init_egl(ANativeWindow* window, std::string* err_out = nullptr, bool recordable = false);
   // Offscreen 1x1 Pbuffer EGL context for dedicated modeld GPU warp thread (concurrent with UI thread!)
   bool init_offscreen_pbuffer(std::string* err_out = nullptr);
   bool attach_opencl(ClDeviceContext& cl, std::string* err_out = nullptr);
@@ -77,6 +77,7 @@ class GlRenderer {
 
   void clear_screen();
   void swap_buffers();
+  bool swap_recording_buffer(int64_t timestamp_ns);
 
   // Legacy single-call render (kept for compatibility)
   void render_frame(const ScreenTransform& st,
@@ -110,6 +111,7 @@ class GlRenderer {
   PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC eglGetNativeClientBufferANDROID_ = nullptr;
   PFNEGLCREATEIMAGEKHRPROC eglCreateImageKHR_ = nullptr;
   PFNEGLDESTROYIMAGEKHRPROC eglDestroyImageKHR_ = nullptr;
+  PFNEGLPRESENTATIONTIMEANDROIDPROC eglPresentationTimeANDROID_ = nullptr;
   PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES_ = nullptr;
 
   // Shaders & VAOs

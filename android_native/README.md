@@ -8,9 +8,96 @@ Pure native Android NDK **C++23** implementation of stock openpilot (`legacy_mod
 
 [![LegacyPilot Bit-Perfect Port Map](docs/progress.svg)](BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **19** supervised Android NDK threads (vehicle-specific CAN hooks intentionally blank `SafetyMode::NoOutput`). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md) · Independent gap audit: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
+<sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **26** supervised Android NDK threads (vehicle-specific CAN hooks intentionally blank `SafetyMode::NoOutput`). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md) · Independent gap audit: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
 
 [Stock vs. Android service status](MANAGER_INVENTORY.md) · [Symbol dump](MANAGER_SYMBOLS.tsv)
+
+## Driver monitoring
+
+`camerad` can capture the rear road camera and front driver camera concurrently. The native
+`dmonitoringmodeld` worker runs the stock ONNX model on front-camera YUV frames, and
+`dmonitoringd` consumes fresh results. It falls back to passive monitoring if the model stream
+expires. If a concurrent session fails, the app retries with the road camera alone.
+The front frames are used in memory for inference.
+
+A parked bench run on the POCO X6 5G measured approximately 10 Hz of driver inference with a
+640×480 front stream while the 1280×960 rear stream ran at approximately 30 Hz. Driver monitoring
+runs on-road or during driver view. The bench run exercised capture and inference alongside the
+road camera. It did not exercise the on-road driving model or encoder.
+
+## Panda GPS and device statistics
+
+`pigeond` manages the Grey Panda’s UART GPS on-road and sends raw UBX to `ubloxd`.
+It configures and checks the receiver, retries failed startup, and powers it down when the
+service stops. The existing Android location input can supply fixes when it is enabled and the Panda
+source has no recent fix. The `dp_no_gps_ctrl` setting disables both receiver workers.
+
+`statsd` records Android device and service health metrics in `files/stats/` using InfluxDB
+line protocol. It writes a window every 60 seconds, when the on-road state changes, and at
+a graceful service stop. The data stays on the phone.
+
+The host test exercises receiver setup, fragmented UBX packets, backup shutdown, and stats file
+generation.
+
+```bash
+cmake -G Ninja -S android_native -B /tmp/lp-pigeon-stats-host
+cmake --build /tmp/lp-pigeon-stats-host --target test_pigeon_stats
+/tmp/lp-pigeon-stats-host/test_pigeon_stats "$(mktemp -d)"
+```
+
+## Native crash reports
+
+On launch, the app copies its native crash records from Android’s process exit history into
+`files/tombstones/<timestamp>-<pid>/`. Each report contains `report.json`. Android 12 and
+later can also supply `tombstone.pb` when the system still has the trace. Reports stay in the
+app’s private storage. The collector retains the 16 newest reports and caps each trace at 8 MiB.
+
+For a debug build, inspect saved reports over ADB.
+
+```bash
+adb shell run-as com.legacypilot.nativeapp ls files/tombstones
+```
+
+## Route logging
+
+`loggerd`, `logcatd`, and `encoderd` start on-road when `dp_logging` is enabled. Android writes
+uncompressed `rlog` and decimated `qlog` files under the app's `files/routes` directory. Segments
+target 60 seconds, use stock cereal route and segment sentinels, and can be opened with the stock log
+reader. The recorder covers the mapped CAN, vehicle and controls state, camera metadata, model
+trajectories, planner, calibration, clock, device and manager events. `logcatd` adds logs from
+the app's own process using Android's [binary logcat stream](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/logcat/logcat.cpp).
+
+`encoderd` sends the road-camera frames through a hardware HEVC encoder on a dedicated EGL
+surface. The route writer stores `fcamera.hevc` and adds `roadEncodeIdx` to both rlog and qlog.
+Video segments start at a keyframe with the decoder parameter sets. After a lost packet or
+encoder restart, recording resumes at the next keyframe in a new segment.
+[Android MediaCodec](https://developer.android.com/reference/android/media/MediaCodec)
+
+`logmessaged` collects the app's native diagnostics on- and off-road. It keeps normal Android
+logcat output available, persists INFO and higher in rotating `files/log/swaglog.*` JSON files,
+and sends `logMessage` to rlog. ERROR and higher also appear as `errorLogMessage` in both rlog and qlog.
+
+The app uploads closed `qlog` and `rlog` segments while off-road when `files/connect-killer-url`
+contains the Connect Killer base URL. It registers a device key in Android Keystore, compresses
+logs to bzip2 for transport, and keeps per-server upload receipts. Uploads retry while the app is
+running. The local files remain uncompressed, and road video stays on the phone. For a debug
+installation, configure the server with:
+
+```bash
+printf '%s\n' http://100.96.45.27:3111 | adb shell -T "run-as com.legacypilot.nativeapp sh -c 'cat > files/connect-killer-url'"
+```
+
+The port still needs complete topic and field coverage, driver and wide-road video, and low-bitrate
+`qcamera.ts`. The build downloads a pinned Cap’n Proto release and builds the host schema compiler
+and Android runtime from it. [Cap’n Proto build tools](https://capnproto.org/install.html)
+
+Run the host route log test from the repository root with Python `pycapnp` available.
+
+```bash
+cmake -S android_native -B /tmp/lp-route-host -DLP_BUILD_LOGGER_TEST=ON
+cmake --build /tmp/lp-route-host --target test_route_logger
+python3 android_native/tests/run_route_logger_test.py /tmp/lp-route-host/test_route_logger
+```
 
 ## Design Principles
 

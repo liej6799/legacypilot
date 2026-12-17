@@ -92,6 +92,9 @@ class CameraNdk {
              int target_fps = 20,
              std::string* err_out = nullptr,
              const std::string& preferred_camera_id = {});
+  bool open(int target_w, int target_h, int target_fps, std::string* err_out,
+            const std::string& preferred_camera_id, bool cpu_yuv = false);
+  bool start_capture(std::string* err_out);
   void stop();
 
   // Blocks up to timeout_ms waiting for a newer camera frame (automatically drops stale frames).
@@ -137,6 +140,8 @@ class CameraNdk {
   int height_ = kEonRoadHeight;
   int actual_fps_ = 20;
   int sensor_orientation_ = 0;
+  int32_t fps_range_[2] = {20, 20};
+  bool cpu_yuv_ = false;
   Mat3 intrinsics_ = kEonFcamIntrinsics;
 
   std::mutex mtx_;

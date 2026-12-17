@@ -17,6 +17,8 @@ PIPELINE = "android_native/cpp/android/pipeline.cpp"
 CORE = "android_native/cpp/core/"
 ANDROID = "android_native/cpp/android/"
 ACTIVITY = "android_native/app/app/src/main/java/com/legacypilot/nativeapp/MainActivity.kt"
+UPLOADER = ACTIVITY.replace("MainActivity.kt", "RouteUploader.kt")
+TOMBSTONES = ACTIVITY.replace("MainActivity.kt", "TombstoneCollector.kt")
 SOURCE_SUFFIXES = {".py", ".pyx", ".c", ".cc", ".cpp", ".h", ".hpp", ".cl", ".kt"}
 EXCLUDED = {"test", "tests", "testdata", "translations"}
 
@@ -44,9 +46,11 @@ SOURCES = {
                   CORE + "{controls_service,alert_manager,events_table,drive_helpers,latcontrol,longcontrol,"
                   "pid_controller,vehicle_model,safety_model}.hpp"),
     "deleter": ("selfdrive/loggerd/deleter.py", CORE + "system_services.hpp"),
-    "dmonitoringd": ("selfdrive/legacy_monitoring/{dmonitoringd,driver_monitor}.py", CORE + "dmonitoring_service.hpp"),
+    "dmonitoringd": ("selfdrive/legacy_monitoring/{dmonitoringd,driver_monitor}.py",
+                     CORE + "{dmonitoring_service,service_bus}.hpp"),
     "dmonitoringmodeld": ("selfdrive/hybrid_modeld/{dmonitoringmodeld.cc,models/dmonitoring.*}",
-                           CORE + "dmonitoring_service.hpp"),
+                          ANDROID + "{driver_monitoring_model.*,camera_ndk.*} " +
+                          CORE + "{dmonitoring_service,service_bus}.hpp"),
     "pandad": ("selfdrive/boardd/{pandad.py,set_time.py} panda/__init__.py",
                CORE + "panda_service.hpp " + ACTIVITY),
     "paramsd": ("selfdrive/locationd/{paramsd.py,models/car_kf.py}",
@@ -57,20 +61,23 @@ SOURCES = {
                  CORE + "{planner_service,acados_mpc}.hpp android_native/cpp/generated/{lat_mpc,long_mpc}"),
     "radard": ("selfdrive/controls/radard.py common/kalman/simple_kalman.py", CORE + "radar_service.hpp"),
     "thermald": ("selfdrive/thermald", CORE + "thermal_service.hpp"),
+    "loggerd": ("selfdrive/loggerd/{main.cc,bootlog.cc,config.py,encoder.h,logger*,omx_encoder.*,raw_logger.*}",
+                CORE + "{logger_service.cpp,logger_service.hpp,service_bus.hpp}"),
+    "logcatd": ("system/logcatd", ANDROID + "logcat_service.*"),
     # Registered stock processes without a native Android service.
     "androidd": ("system/hardware/eon/androidd.py", ""),
     "bridge": ("cereal/messaging/bridge.cc", ""),
-    "logcatd": ("system/logcatd", ""),
-    "loggerd": ("selfdrive/loggerd/{main.cc,bootlog.cc,config.py,encoder.h,logger*,omx_encoder.*,raw_logger.*}", ""),
-    "logmessaged": ("system/logmessaged.py", ""),
+    "logmessaged": ("system/{logmessaged,swaglog}.py common/logging_extra.py",
+                    CORE + "{logmessage_service.*,service_bus.hpp} " + ANDROID + "native_log_capture.*"),
     "manage_athenad": ("selfdrive/athena", ""),
     "rtshield": ("selfdrive/rtshield.py", ""),
     "shutdownd": ("system/hardware/eon/shutdownd.py", ""),
-    "tombstoned": ("selfdrive/tombstoned.py", ""),
+    "tombstoned": ("selfdrive/tombstoned.py", TOMBSTONES),
     "updated": ("selfdrive/updated.py", ""),
-    "uploader": ("selfdrive/loggerd/{config,uploader,xattr_cache}.py", ""),
+    "uploader": ("selfdrive/loggerd/{config,uploader,xattr_cache}.py", UPLOADER + " " + ACTIVITY),
     # Declarations retained as comments in the stock process configuration.
-    "encoderd": ("system/loggerd/{encoderd.cc,encoder,video_writer.*,config.py}", ""),
+    "encoderd": ("system/loggerd/{encoderd.cc,encoder,video_writer.*,config.py}",
+                 ANDROID + "road_encoder.* " + CORE + "{logger_service.*,service_bus.hpp}"),
     "stream_encoderd": ("system/loggerd/{encoderd.cc,encoder,video_writer.*,config.py}", ""),
     "laikad": ("selfdrive/locationd/laikad.py selfdrive/locationd/models/{gnss_helpers,gnss_kf,loc_kf}.py",
                CORE + "{location_service,ublox_service,service_bus}.hpp"),
@@ -78,9 +85,9 @@ SOURCES = {
     "micd": ("system/micd.py", ""),
     "navd": ("selfdrive/navd/{navd,helpers,set_destination}.py", ""),
     "navmodeld": ("selfdrive/modeld/{navmodeld.cc,models/nav.*}", ""),
-    "pigeond": ("system/sensord/pigeond.py selfdrive/boardd/pigeon.*", CORE + "panda_service.hpp"),
+    "pigeond": ("system/sensord/pigeond.py selfdrive/boardd/pigeon.*", CORE + "{pigeon_service,panda_service}.hpp"),
     "rawgpsd": ("system/sensord/rawgps/{rawgpsd,modemdiag,structs}.py", ACTIVITY + " " + ANDROID + "jni_bridge.cpp"),
-    "statsd": ("selfdrive/statsd.py", ""),
+    "statsd": ("selfdrive/statsd.py", CORE + "stats_service.hpp"),
     "timezoned": ("system/timezoned.py", ""),
     "webjoystick": ("tools/bodyteleop/{web,bodyav}.py", ""),
     # Shared code and gaps outside the process registry.
@@ -92,42 +99,44 @@ SOURCES = {
 }
 
 MERGED = {"boardd": "pandad"}
+APP_MANAGED = {"uploader": (UPLOADER, "App-managed, off-road"),
+               "tombstoned": (TOMBSTONES, "App-managed, on launch")}
 NOTES = {
     "boardd": "Stock entry has enabled=False. Android board I/O runs inside pandad.",
     "deleter": "Route cleanup runs separately from process logging.",
     "modeld": "Stock chooses the hybrid or legacy model with dp_0813. Android uses its portable driving model.",
-    "dmonitoringd": "Android currently runs with an empty DriverStateMsg and passive wheel-touch monitoring.",
-    "dmonitoringmodeld": "Android has the crop and output parser. The front-camera model runner is missing.",
+    "dmonitoringd": "Uses fresh camera-model results and falls back to passive monitoring when the stream is unavailable.",
+    "dmonitoringmodeld": "Runs the pinned stock ONNX model on front-camera frames alongside the road camera.",
     "locationd": "Android supplies device GPS through LocationManager.",
     "pandad": "Android uses USB. Vehicle-specific CAN integration is open and the pipeline uses NoOutput.",
     "clocksd": "Android derives modem uptime from CLOCK_BOOTTIME.",
     "sensord": "Android uses NDK sensor APIs.",
     "androidd": "Legacy EON Android system integration.",
     "bridge": "Messaging bridge for non-car configurations and development.",
-    "logcatd": "Android/systemd log capture for route logs.",
-    "loggerd": "Route recording, including rlog/qlog and the legacy encoder path.",
-    "logmessaged": "Central collector for cloudlog messages.",
+    "logcatd": "App-process Android logcat entries are recorded as androidLog events. Privileged buffers and other PIDs are outside the app capture scope.",
+    "loggerd": "Partial port. Writes stock-schema rlog/qlog and aligned road video. Full topic coverage, and other camera streams remain open. The uploader compresses logs when sending.",
+    "logmessaged": "Collects app-native diagnostics, rotates on-disk swaglog files, and publishes logMessage and errorLogMessage. Android uses liblog instead of the Python ZeroMQ transport.",
     "manage_athenad": "Athena supervisor and remote-service integration.",
     "rtshield": "Legacy EON real-time CPU shielding.",
     "shutdownd": "Legacy EON shutdown handling.",
-    "tombstoned": "Native crash tombstone collection and reporting.",
+    "tombstoned": "Recovers the app’s own native crash metadata and any available Android tombstone after restart.",
     "updated": "Stock updater.",
-    "uploader": "Route upload queue and upload transport.",
-    "encoderd": "Dedicated route video encoder.",
+    "uploader": "Android uploads closed qlog and rlog files off-road to a configured Connect Killer server. Road video remains local.",
+    "encoderd": "Android uses MediaCodec for HEVC road video and route encode indices. Stock legacy loggerd runs road encoding internally.",
     "stream_encoderd": "Streaming mode of the dedicated video encoder.",
     "laikad": "Android has UBX parsing and the GNSS input consumer. The positioning producer is missing.",
     "mapsd": "Navigation map renderer.",
     "micd": "Cabin microphone sound-level monitoring.",
     "navd": "Turn-by-turn navigation routing and instructions.",
     "navmodeld": "Navigation-model inference.",
-    "pigeond": "Android polls supported Panda GPS hardware inside pandad. The standalone daemon is absent.",
+    "pigeond": "Managed receiver worker for Grey Panda UART GPS. It supplies raw UBX to ubloxd.",
     "rawgpsd": "Android uses LocationManager for position fixes. Qualcomm raw GNSS access is absent.",
-    "statsd": "Telemetry statistics aggregation.",
+    "statsd": "Aggregates Android device and service metrics and writes local line-protocol files.",
     "timezoned": "GPS-based timezone updates.",
     "webjoystick": "The named module is absent in this checkout. The TSV indexes the related body-teleop tools.",
 }
 EON_ONLY = {"androidd", "rtshield", "shutdownd"}
-ALTERNATIVES = {"pigeond", "rawgpsd"}
+ALTERNATIVES = {"rawgpsd"}
 
 
 def source_files(patterns):
@@ -199,7 +208,7 @@ def write_matrix(path, stock, commented, android, sections, counts):
     registered = {row[0] for row in stock}
     direct = len(registered & android.keys())
     merged = len(registered & MERGED.keys())
-    missing = sorted(registered - android.keys() - MERGED.keys())
+    missing = sorted(registered - android.keys() - MERGED.keys() - APP_MANAGED.keys())
     with path.open("w", encoding="utf-8") as out:
         def write(value=""):
             print(value, file=out)
@@ -213,9 +222,13 @@ def write_matrix(path, stock, commented, android, sections, counts):
         write()
         write(f"- **{len(stock)} stock registry entries**, including the disabled `boardd` entry. "
               f"**{direct}** have direct Android registrations. "
-              f"Android runs **{merged}** inside another service thread.")
+              f"Android runs **{merged}** inside another service thread and **{len(registered & APP_MANAGED.keys())}** via the app lifecycle.")
         write(f"- **{len(missing)} stock entries** have no Android service. "
               f"An additional **{len(commented)} declarations** are commented out in this checkout.")
+        extra_threads = sorted(android.keys() - registered)
+        if extra_threads:
+            names = ", ".join(f"`{name}`" for name in extra_threads)
+            write(f"- Android supervises **{len(android)} threads** in total, including {names} outside the stock process registry.")
         write("- Stock ignores Athena and upload on unregistered devices, Panda with `NOBOARD`, "
               "logging processes with `dp_logging` disabled, and u-blox with `dp_no_gps_ctrl` enabled. "
               "`BLOCK` adds an explicit process deny list. `PREPAREONLY` skips the run loop.")
@@ -265,6 +278,9 @@ def write_matrix(path, stock, commented, android, sections, counts):
                 host = MERGED[name]
                 policy, native_line = android[host]
                 native = f"Merged into {link(PIPELINE, native_line, host)} (`{policy}`)"
+            elif name in APP_MANAGED:
+                path, schedule = APP_MANAGED[name]
+                native = link(path, label=schedule)
             else:
                 native = source_status(name, sections)
             write(f"| {link(CONFIG, line, name)} | {kind} | `{target}` | `{callback}` | `{enabled}` | "
@@ -275,7 +291,11 @@ def write_matrix(path, stock, commented, android, sections, counts):
         write("| Declaration | Android status | Capability |")
         write("| --- | --- | --- |")
         for name, line in commented:
-            write(f"| {link(CONFIG, line, name)} | {source_status(name, sections)} | {NOTES.get(name, '')} |")
+            status = source_status(name, sections)
+            if name in android:
+                policy, native_line = android[name]
+                status = link(PIPELINE, native_line, policy)
+            write(f"| {link(CONFIG, line, name)} | {status} | {NOTES.get(name, '')} |")
         write()
         write("## Source symbols")
         write()

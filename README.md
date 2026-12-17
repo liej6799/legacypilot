@@ -10,7 +10,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 
 [![LegacyPilot Bit-Perfect Port Map](android_native/docs/progress.svg)](android_native/BIT_PERFECT_SPEC.md)
 
-<sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **18** supervised Android NDK threads. Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
+<sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **26** supervised Android NDK threads. Vehicle-specific CAN hooks (`selfdrive/car/*`) are intentionally left blank (`SafetyMode::NoOutput`). Full symbol-by-symbol MACRO / STATE / FUNCTION table: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md).</sub>
 
 ### Exact Audit vs. Stock Ubuntu OpenPilot
 
@@ -21,7 +21,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | [**`modeld`**](android_native/BIT_PERFECT_SPEC.md#modeld) | `5/5` | `4/4` | `4/4` | `13/13` | 🟢 **100%** | OpenCL FP16 Thneed + full `modelV2` unpacking (`velocity`, `accel`, `orientation`, `desireState`, `leadsV3[0..1]`) |
 | [**`calibrationd`**](android_native/BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | Bit-exact (`4.16e-17 rad`) + 9×6 board intrinsics (`RMSE=0.63 px`) |
 | [**`sensord`**](android_native/BIT_PERFECT_SPEC.md#sensord) | `1/1` | `2/2` | `3/3` | `6/6` | 🟢 **100%** | Gyro, uncalibrated gyro+bias, accel (100 Hz), mag (50 Hz) & ambient temp + monotonic sync |
-| [**`managerd`**](android_native/BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 18 supervised threads, policies, watchdog, auto-restart & atomic `ParamsStore` |
+| [**`managerd`**](android_native/BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 26 supervised threads, policies, watchdog, auto-restart & atomic `ParamsStore` |
 | [**`ui`**](android_native/BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | Stock GLES 3.2 UI, HarfBuzz GPOS `Inter` fonts, `< 3 ms` touch, `uiPlan` path, `OffroadAlert` banners, 18-thread grid & DM face icon |
 | [**`soundd`**](android_native/BIT_PERFECT_SPEC.md#soundd) | `1/1` | `1/1` | `1/1` | `3/3` | 🟢 **100%** | Native Android AAudio managed thread synthesizing stock openpilot chimes/warnings (`19.9 Hz`, `rst:0` live) |
 | [**`thermald`**](android_native/BIT_PERFECT_SPEC.md#thermald) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Hysteresis (`5.4e-13 °C`), Android sysfs, live `PowerMonitoring` (incl. legacy battery cutoffs) & live `OffroadAlertTracker` |
@@ -42,7 +42,7 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
 👉 **Complete symbol-by-symbol specification (all 182 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
-🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `20/32` registered stock entries represented on Android)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
+🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `23/32` registered stock entries represented on Android)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
 
 [Stock vs. Android service status](android_native/MANAGER_INVENTORY.md) · [Symbol dump](android_native/MANAGER_SYMBOLS.tsv)
 

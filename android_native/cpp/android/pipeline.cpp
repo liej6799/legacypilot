@@ -1,5 +1,12 @@
 #include "pipeline.hpp"
 
+#include "../core/pigeon_service.hpp"
+#include "../core/stats_service.hpp"
+#include "logcat_service.hpp"
+#include "logger_service.hpp"
+#include "native_log_capture.hpp"
+#include "road_encoder.hpp"
+
 #include <android/log.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -85,6 +92,7 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
     LP_PIPE_LOGE("manager could not create Params directory: %s", params_error.message().c_str());
   }
   manager_ = std::make_unique<ProcessManager>(bus_, 500, params_dir);
+  manager_->register_thread("logmessaged", ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_logmessaged(c); },  6.0);
   manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
   manager_->register_thread("pandad",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_pandad(c); },       4.0);
   manager_->register_thread("sensord",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_sensord(c); },      4.0);
@@ -97,10 +105,16 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
   manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
   manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
+  manager_->register_thread("dmonitoringmodeld", ThreadPolicy::DriverView, [this](ThreadContext& c) { thread_dmonitoringmodeld(c); }, 4.0, true, 15.0);
   manager_->register_thread("dmonitoringd", ThreadPolicy::DriverView, [this](ThreadContext& c) { thread_dmonitoringd(c); }, 4.0);
   manager_->register_thread("clocksd",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_clocksd(c); },      5.0);
+  manager_->register_thread("pigeond",      ThreadPolicy::Ublox,      [this](ThreadContext& c) { thread_pigeond(c); },      5.0);
+  manager_->register_thread("statsd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_statsd(c); },       5.0);
   manager_->register_thread("ubloxd",       ThreadPolicy::Ublox,      [this](ThreadContext& c) { thread_ubloxd(c); },       5.0);
   manager_->register_thread("proclogd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_proclogd(c); },     6.0);
+  manager_->register_thread("loggerd",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_loggerd(c); },      6.0);
+  manager_->register_thread("encoderd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_encoderd(c); },     6.0);
+  manager_->register_thread("logcatd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_logcatd(c); },       6.0);
   manager_->register_thread("deleter",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_deleter(c); },      6.0);
   manager_->register_thread("soundd",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_soundd(c); },       4.0);
   manager_->register_thread("ui",           ThreadPolicy::AlwaysRun,  [this, w = window_, width, height](ThreadContext& c) {
@@ -195,6 +209,8 @@ void NativePipeline::on_gps_location(double lat, double lon, double alt,
   gps.flags = flags;
   gps.unix_timestamp_millis = unix_ts_ms;
   gps.valid = (flags % 2U == 1U);
+  const auto pigeon_fix = pigeon_last_fix_ns_.load(std::memory_order_acquire);
+  if (pigeon_fix != 0 && monotonic_time_ns() - pigeon_fix < 2'000'000'000LL) return;
   bus_.gps_location.publish(gps);
 }
 
@@ -326,7 +342,6 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
   int64_t last_state_ns = 0;
   int64_t last_log_ns = 0;
   bool safety_setter_applied = false;
-  bool pigeon_inited = false;
 
   auto publish_disconnected = [&]() {
     PandaStateMsg ps{};
@@ -360,14 +375,14 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
 
     if (cur_gen != active_gen) {
       active_gen = cur_gen;
+      pigeon_device_.publish(nullptr);
       daemons.clear();
       safety_setter_applied = false;
-      pigeon_inited = false;
       if (new_fd >= 0) {
         auto handle = std::make_unique<PandaUsbFdHandle>(new_fd, new_serial, /*take_dup=*/true);
         const bool is_bootstub = (new_pid == kPandaUsbPidBootstub);
         const uint32_t bus_offset = static_cast<uint32_t>(daemons.size() * kPandaBusCnt);
-        auto dev = std::make_unique<PandaDevice>(std::move(handle), bus_offset, is_bootstub);
+        auto dev = std::make_shared<PandaDevice>(std::move(handle), bus_offset, is_bootstub);
         if (dev->connected()) {
           const auto& pv = dev->packet_versions();
           char sig_hex[17] = {0};
@@ -382,6 +397,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
                        dev->fw_version_str().c_str(),
                        pv.health_version, pv.can_version, pv.can_health_version,
                        sig_hex, is_bootstub ? 1 : 0);
+          if (!is_bootstub && dev->hw_type() == PandaType::GreyPanda) pigeon_device_.publish(dev);
           daemons.push_back(std::make_unique<PandaDaemon>(std::move(dev)));
           last_state_ns = 0;
         } else {
@@ -396,6 +412,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     if (daemons.empty() || !daemons[0]->connected()) {
       if (!daemons.empty()) {
         LP_PIPE_LOGW("LP_PANDA connection lost; resetting daemon");
+        pigeon_device_.publish(nullptr);
         daemons.clear();
       }
       const int64_t now_ns = monotonic_time_ns();
@@ -435,7 +452,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       }
     }
 
-    // 3) 2 Hz Panda health + peripheralState + peripheral_control + safety_setter + pigeon + heartbeat
+    // 3) 2 Hz Panda health + peripheralState + peripheral_control + safety_setter + heartbeat
     const int64_t now_ns = monotonic_time_ns();
     if (now_ns - last_state_ns >= 500'000'000LL) {
       ControlsStateMsg ctrl{};
@@ -453,22 +470,6 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
       // Live peripheral_control_thread equivalent (fan/IR/USB power/RTC)
       const bool ign_on = ps.ignition_line || ps.ignition_can;
       daemon->peripheral_control_tick(/*charging_disabled=*/false, 0U, 0, false, ign_on);
-
-      // Live pigeon_thread serial GPS hook for Grey Panda (when ignition is on)
-      if (ign_on && daemon->device() && daemon->device()->hw_type() == PandaType::GreyPanda) {
-        if (!pigeon_inited) {
-          PigeonUbx::init(*daemon->device());
-          pigeon_inited = true;
-        }
-        auto raw_bytes = PigeonUbx::receive_serial(*daemon->device());
-        if (!raw_bytes.empty()) {
-          UbloxRawMsg raw{};
-          raw.data.assign(raw_bytes.begin(), raw_bytes.end());
-          raw.mono_time_ns = now_ns;
-          raw.valid = true;
-          bus_.ublox_raw.publish(raw);
-        }
-      }
 
       // Honest CAN liveness from CanMonitor (NOT Panda USB comms health!)
       const bool can_timeout = daemon->can_monitor().is_can_timeout(now_ns);
@@ -510,6 +511,7 @@ void NativePipeline::thread_pandad(ThreadContext& ctx) {
     }
   }
 
+  pigeon_device_.publish(nullptr);
   daemons.clear();
   publish_disconnected();
 }
@@ -529,18 +531,46 @@ void NativePipeline::thread_camerad(ThreadContext& ctx) {
   setpriority(PRIO_PROCESS, 0, -8);
 
   CameraNdk camera;
-  auto open_cam = [&](const std::string& pref_id) -> bool {
+  CameraNdk driver;
+  std::string front_id;
+  for (const auto& info : CameraNdk::enumerate_cameras()) {
+    if (info.facing == ACAMERA_LENS_FACING_FRONT) {
+      front_id = info.id;
+      break;
+    }
+  }
+  bool driver_streaming = false;
+  auto open_cam = [&](const std::string& pref_id, bool allow_driver = true) -> bool {
+    driver_frames_.publish(nullptr);
+    driver.stop();
+    driver_streaming = false;
     std::string err;
-    if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err, pref_id)) {
-      LP_PIPE_LOGE("camerad start(%s) failed: %s", pref_id.c_str(), err.c_str());
-      if (!pref_id.empty()) {
-        if (!camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err)) {
-          LP_PIPE_LOGE("camerad fallback failed: %s", err.c_str());
-          return false;
-        }
+    bool road_open = camera.open(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err, pref_id);
+    if (road_open && allow_driver && !front_id.empty() && front_id != camera.active_camera_id()) {
+      driver_streaming = driver.open(640, 480, 10, &err, front_id, /*cpu_yuv=*/true);
+      if (!driver_streaming) LP_PIPE_LOGW("Driver camera unavailable: %s", err.c_str());
+    }
+    if (road_open) road_open = camera.start_capture(&err);
+    if (road_open && driver_streaming) {
+      driver_streaming = driver.start_capture(&err);
+      if (driver_streaming) {
+        LP_PIPE_LOGI("Driver camera streaming id=%s %dx%d @ %d fps", driver.active_camera_id().c_str(),
+                     driver.width(), driver.height(), driver.actual_fps());
       } else {
-        return false;
+        LP_PIPE_LOGW("Driver camera session unavailable: %s", err.c_str());
+        // Retry the road camera independently after a failed concurrent session.
+        road_open = camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err, pref_id);
       }
+    }
+    if (!road_open) {
+      const bool retry_road = driver_streaming || !pref_id.empty();
+      driver.stop();
+      driver_streaming = false;
+      if (retry_road) road_open = camera.start(kEonRoadWidth, kEonRoadHeight, kModelFreq, &err);
+    }
+    if (!road_open) {
+      LP_PIPE_LOGE("camerad start(%s) failed: %s", pref_id.c_str(), err.c_str());
+      return false;
     }
     {
       std::lock_guard lk(cfg_mtx_);
@@ -566,6 +596,7 @@ void NativePipeline::thread_camerad(ThreadContext& ctx) {
   }
 
   bool logged_first = false;
+  int64_t last_road_frame = monotonic_time_ns();
   while (ctx.running()) {
     if (camera_switch_req_.exchange(false, std::memory_order_acq_rel)) {
       std::string next_id;
@@ -575,15 +606,32 @@ void NativePipeline::thread_camerad(ThreadContext& ctx) {
       }
       frame_hub_.clear();
       camera.stop();
-      open_cam(next_id);
+      if (!open_cam(next_id)) return;
+      last_road_frame = monotonic_time_ns();
       logged_first = false;
+    }
+
+    CameraFrame front{};
+    if (driver_streaming && driver.acquire_latest(front, 0)) {
+      const int rotation = (driver.sensor_orientation() + display_rotation_.load()) % 360;
+      auto frame = copy_driver_frame(front, rotation);
+      CameraNdk::release_frame(front);
+      if (frame) driver_frames_.publish(std::move(frame));
     }
 
     CameraFrame raw{};
     if (!camera.acquire_latest(raw, 60)) {
+      if (driver_streaming && monotonic_time_ns() - last_road_frame > 1'500'000'000LL) {
+        const auto road_id = camera.active_camera_id();
+        frame_hub_.clear();
+        LP_PIPE_LOGW("Concurrent camera stopped road frames, reopening road camera alone");
+        if (!open_cam(road_id, /*allow_driver=*/false)) return;
+        last_road_frame = monotonic_time_ns();
+      }
       ctx.heartbeat();
       continue;
     }
+    last_road_frame = raw.acquired_ns;
 
     if (!logged_first && raw.ahb) {
       AHardwareBuffer_Desc d{};
@@ -614,7 +662,9 @@ void NativePipeline::thread_camerad(ThreadContext& ctx) {
     ctx.heartbeat();
   }
 
+  driver_frames_.publish(nullptr);
   frame_hub_.clear();
+  driver.stop();
   camera.stop();
 }
 
@@ -1121,24 +1171,86 @@ void NativePipeline::thread_controlsd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 15: dmonitoringd (10 Hz, AlwaysRun) — Driver Monitoring State Machine
+// Driver camera inference and the driver-monitoring state machine.
 // ---------------------------------------------------------------------------
+void NativePipeline::thread_dmonitoringmodeld(ThreadContext& ctx) {
+  try {
+    DriverMonitoringModel model(asset_mgr_);
+    uint64_t frame_seq = driver_frames_.sequence();
+    uint32_t samples = 0;
+    int64_t last_report = monotonic_time_ns();
+    double inference_seconds = 0.0;
+
+    while (ctx.running()) {
+      std::shared_ptr<const DriverCameraFrame> frame;
+      if (driver_frames_.wait_next(frame_seq, frame, 100, ctx.stop_token()) && frame &&
+          monotonic_time_ns() - frame->acquired_ns < 350'000'000LL) {
+        LiveCalibrationMsg calibration{};
+        bus_.live_calibration.latest(calibration);
+        const auto& rpy = calibration.snap.smooth_rpy;
+        const std::array<float, 3> calib{static_cast<float>(rpy[0]), static_cast<float>(rpy[1]),
+                                        static_cast<float>(rpy[2])};
+        auto state = model.evaluate(*frame, is_rhd_.load(std::memory_order_relaxed), calib);
+        if (state.valid && monotonic_time_ns() - frame->acquired_ns < 350'000'000LL) {
+          ++samples;
+          inference_seconds += state.model_execution_time;
+          bus_.driver_state.publish(std::move(state));
+        }
+      }
+      const int64_t now = monotonic_time_ns();
+      if (now - last_report >= 5'000'000'000LL) {
+        if (samples > 0) {
+          LP_PIPE_LOGI("dmonitoringmodeld: %.1f Hz, %.1f ms/frame, road camera %.1f Hz",
+                       samples * 1e9 / (now - last_report), inference_seconds * 1000.0 / samples,
+                       bus_.road_camera_state.measured_hz());
+        }
+        samples = 0;
+        inference_seconds = 0.0;
+        last_report = now;
+      }
+      ctx.heartbeat();
+    }
+  } catch (const std::exception& error) {
+    LP_PIPE_LOGE("dmonitoringmodeld failed: %s", error.what());
+  }
+  bus_.driver_state.publish(DriverStateMsg{});
+}
+
 void NativePipeline::thread_dmonitoringd(ThreadContext& ctx) {
-  DriverStatus dm(is_rhd_.load(std::memory_order_relaxed), DriverMonitorSettings(/*tici=*/false, 0.1));
+  bool is_rhd = is_rhd_.load(std::memory_order_relaxed);
+  const DriverMonitorSettings settings(/*tici=*/false, 0.1);
+  DriverStatus dm(is_rhd, settings);
   constexpr auto kPeriod = std::chrono::milliseconds(100);  // 10 Hz (stock DT_DMON = 0.1s)
+  bool had_model_input = false;
+  uint64_t last_model_seq = 0;
 
   while (ctx.running()) {
     const auto t0 = std::chrono::steady_clock::now();
     CarStateMsg cs{};
     LiveCalibrationMsg cal{};
     ControlsStateMsg ctrl{};
-    ModelV2Msg md{};
     bus_.car_state.latest(cs);
     bus_.live_calibration.latest(cal);
     bus_.controls_state.latest(ctrl);
-    bus_.model_v2.latest(md);
 
-    DriverStateMsg ds{};  // Waiting for front-cam dmonitoringmodeld stream (valid=false -> passive wheel-touch mode)
+    const bool right_hand_drive = is_rhd_.load(std::memory_order_relaxed);
+    if (right_hand_drive != is_rhd) {
+      is_rhd = right_hand_drive;
+      dm = DriverStatus(is_rhd, settings);
+      had_model_input = false;
+    }
+    DriverStateMsg ds{};
+    uint64_t model_seq = 0;
+    const bool model_fresh = bus_.driver_state.latest(ds, &model_seq) && ds.valid &&
+                             ds.is_rhd == is_rhd &&
+                             monotonic_time_ns() - ds.frame_mono_time_ns < 350'000'000LL;
+    if (model_fresh != had_model_input) {
+      LP_PIPE_LOGI("dmonitoringd: camera model %s", model_fresh ? "active" : "unavailable");
+      if (!model_fresh) dm.clear_model_observation();
+      had_model_input = model_fresh;
+    }
+    ds.valid = model_fresh && model_seq != last_model_seq;
+    if (ds.valid) last_model_seq = model_seq;
     const std::array<double, 3> rpy = {
         cal.snap.smooth_rpy[0], cal.snap.smooth_rpy[1], cal.snap.smooth_rpy[2]};
     const DriverMonitoringStateMsg out = dm.step_daemon(ds, rpy, cs, ctrl.enabled);
@@ -1166,25 +1278,128 @@ void NativePipeline::thread_clocksd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// ubloxd (on-road with a u-blox receiver) — Binary UBX Frame Decoder
-// ---------------------------------------------------------------------------
+// pigeond powers and streams a supported Panda UART receiver.
+void NativePipeline::thread_pigeond(ThreadContext& ctx) {
+  using namespace std::chrono_literals;
+  while (ctx.running()) {
+    std::shared_ptr<PandaDevice> panda;
+    if (!pigeon_device_.latest(panda) || !panda || !panda->connected()) {
+      ctx.heartbeat();
+      std::this_thread::sleep_for(100ms);
+      continue;
+    }
+    PigeonService receiver(*panda);
+    const auto running = [&] {
+      std::shared_ptr<PandaDevice> current;
+      return ctx.running() && panda->connected() && pigeon_device_.latest(current) && current == panda;
+    };
+    bool started = false;
+    try {
+      started = receiver.start(running, [&] { ctx.heartbeat(); });
+      if (started) {
+        LP_PIPE_LOGI("pigeond: receiver configured");
+        auto last_data = std::chrono::steady_clock::now();
+        while (running() && std::chrono::steady_clock::now() - last_data < 3s) {
+          auto bytes = receiver.read();
+          if (!bytes.empty()) {
+            last_data = std::chrono::steady_clock::now();
+            bus_.ublox_raw.publish(UbloxRawMsg{std::move(bytes), monotonic_time_ns(), true});
+          }
+          ctx.heartbeat();
+          std::this_thread::sleep_for(10ms);
+        }
+      }
+    } catch (...) {
+      receiver.stop(false);
+      bus_.ublox_raw.publish(UbloxRawMsg{});
+      throw;
+    }
+
+    receiver.stop(started && !ctx.running());
+    bus_.ublox_raw.publish(UbloxRawMsg{});
+    if (running()) {
+      LP_PIPE_LOGW("pigeond: receiver %s, retrying", started ? "stopped sending bytes" : "initialization did not complete");
+      for (int i = 0; i < 20 && running(); ++i) {
+        ctx.heartbeat();
+        std::this_thread::sleep_for(100ms);
+      }
+    }
+  }
+}
+
+// ubloxd converts the ordered raw receiver stream into navigation fixes.
 void NativePipeline::thread_ubloxd(ThreadContext& ctx) {
   UbloxMsgParser parser;
+  auto pending = bus_.ublox_raw.record(128);
   uint64_t raw_seq = 0;
-
   while (ctx.running()) {
-    UbloxRawMsg raw{};
-    if (bus_.ublox_raw.wait_next(raw_seq, raw, 250, ctx.stop_token()) && raw.valid && !raw.data.empty()) {
+    UbloxRawMsg latest{};
+    (void)bus_.ublox_raw.wait_next(raw_seq, latest, 100, ctx.stop_token());
+    const auto batch = pending->drain();
+    if (batch.dropped) parser.reset();
+    for (const auto& sample : batch.samples) {
+      const auto& raw = sample.message;
+      if (!raw.valid) {
+        parser.reset();
+        pigeon_last_fix_ns_.store(0, std::memory_order_release);
+        continue;
+      }
       const float t_s = static_cast<float>(raw.mono_time_ns) * 1e-9f;
-      auto pkts = parser.feed_chunk(t_s, raw.data.data(), raw.data.size());
-      for (const auto& pkt : pkts) {
-        if (pkt.type == ublox::ParsedType::NavPvt) {
-          bus_.gps_location.publish(pkt.gps_location);
+      for (const auto& packet : parser.feed_chunk(t_s, raw.data.data(), raw.data.size())) {
+        if (packet.type == ublox::ParsedType::NavPvt && packet.gps_location.valid) {
+          pigeon_last_fix_ns_.store(raw.mono_time_ns, std::memory_order_release);
+          bus_.gps_location.publish(packet.gps_location);
         }
       }
     }
     ctx.heartbeat();
   }
+  pigeon_last_fix_ns_.store(0, std::memory_order_release);
+}
+
+void NativePipeline::thread_statsd(ThreadContext& ctx) {
+  using namespace std::chrono_literals;
+  StatsStorage storage(base_dir_ + "/stats");
+  ParamsStore params(base_dir_ + "/params");
+  StatsWindow window;
+  bool started = false;
+  auto next_flush = std::chrono::steady_clock::now() + 60s;
+  auto flush = [&] {
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    try {
+      if (!storage.persist(window.render(started, now, params.get("DongleId").value_or("")), now)) {
+        LP_PIPE_LOGW("statsd: could not store metrics window");
+      }
+    } catch (const std::exception& error) {
+      LP_PIPE_LOGW("statsd: %s", error.what());
+    }
+    window = {};
+    next_flush = std::chrono::steady_clock::now() + 60s;
+  };
+
+  while (ctx.running()) {
+    DeviceStateMsg device{};
+    if (bus_.device_state.latest(device)) {
+      if (device.started != started || std::chrono::steady_clock::now() >= next_flush) flush();
+      started = device.started;
+      window.gauge("free_space_percent", device.free_space_percent);
+      window.gauge("memory_usage_percent", device.memory_usage_percent);
+      window.gauge("battery_percent", device.battery_percent);
+      window.sample("max_temperature_c", device.max_temp_c);
+    }
+    PandaStateMsg panda{};
+    if (bus_.panda_state.latest(panda) && panda.connected && panda.valid) {
+      window.sample("panda_can_rx_fps", panda.rx_fps);
+    }
+    ProcLogMsg process{};
+    if (bus_.proc_log.is_alive(3000) && bus_.proc_log.latest(process) && process.valid) {
+      window.gauge("process_rss_bytes", static_cast<double>(process.self_mem_rss_bytes));
+    }
+    ctx.heartbeat();
+    for (int i = 0; i < 10 && ctx.running(); ++i) std::this_thread::sleep_for(100ms);
+  }
+  flush();
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,6 +1424,55 @@ void NativePipeline::thread_deleter(ThreadContext& ctx) {
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
+}
+
+bool NativePipeline::routes_upload_allowed() const {
+  DeviceStateMsg state{};
+  int64_t sampled_at = 0;
+  return bus_.device_state.latest(state, nullptr, &sampled_at) &&
+         !state.started && monotonic_time_ns() - sampled_at < 2'000'000'000LL;
+}
+
+void NativePipeline::thread_loggerd(ThreadContext& ctx) {
+  run_route_logger(bus_, base_dir_ + "/routes", ctx);
+}
+
+void NativePipeline::thread_encoderd(ThreadContext& ctx) {
+  struct EncoderActivity {
+    std::atomic<bool>& running;
+    explicit EncoderActivity(std::atomic<bool>& state) : running(state) { running.store(true); }
+    ~EncoderActivity() { running.store(false); }
+  } activity(bus_.road_encoder_active);
+
+  std::optional<RoadEncoder> encoder;
+  uint64_t sequence = 0;
+  while (ctx.running()) {
+    if (!bus_.road_encode.is_recording()) {
+      encoder.reset();
+      ctx.heartbeat();
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      continue;
+    }
+    auto frame = frame_hub_.wait_next(sequence, 50, ctx.stop_token());
+    if (frame && ctx.running() && monotonic_time_ns() - frame->acquired_ns < 500'000'000) {
+      if (!encoder || !encoder->matches(frame->width, frame->height)) {
+        if (encoder) encoder->finish(bus_.road_encode);
+        encoder.emplace(frame->width, frame->height, frame->actual_fps);
+      }
+      encoder->submit(frame->ahb, frame->frame_id, frame->acquired_ns);
+    }
+    if (encoder) encoder->drain(bus_.road_encode);
+    ctx.heartbeat();
+  }
+  if (encoder) encoder->finish(bus_.road_encode);
+}
+
+void NativePipeline::thread_logcatd(ThreadContext& ctx) {
+  run_logcat(bus_, ctx);
+}
+
+void NativePipeline::thread_logmessaged(ThreadContext& ctx) {
+  run_native_log_capture(bus_, base_dir_ + "/log", ctx);
 }
 
 // ---------------------------------------------------------------------------

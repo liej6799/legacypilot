@@ -148,15 +148,15 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Stock Ubuntu Source**: `selfdrive/manager/{manager.py, process.py, process_config.py}`
 - **Native C++23 Port**: `android_native/cpp/core/{process_manager.hpp, params_store.hpp}`
-- **Audit Notes**: 19 managed threads with Params scheduling, startup and heartbeat deadlines, and cooperative restart
+- **Audit Notes**: 26 managed threads with Params scheduling, startup and heartbeat deadlines, and cooperative restart
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
 | `MACRO` | `MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)` | `ProcessManager period_ms=500 + per-thread watchdog_max_dt_s` | 🟢 Bit-Exact | Verified live |
 | `MACRO` | `ThreadPolicy: always_run, only_onroad, only_offroad, driverview, ublox` | `enum class ThreadPolicy (process_manager.hpp)` | 🟢 Bit-Exact | Android scheduling policies |
-| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (19 threads) |
+| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (26 threads) |
 | `FUNC` | `ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}` | `ManagedThread::{start, request_stop, join, check_watchdog, get_state}` | 🟢 Bit-Exact | Host-tested cooperative restart. Hard-hang restart requires process isolation. |
-| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{ensure_running_once, start, stop_all}` | 🟢 Bit-Exact | 19 threads registered |
+| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{ensure_running_once, start, stop_all}` | 🟢 Bit-Exact | 26 threads registered |
 | `FUNC` | `Persistent Params key-value store (atomic put/get/remove)` | `ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)` | 🟢 Bit-Exact | Suite 7 atomic rename verified |
 
 <a id="ui"></a>
@@ -396,7 +396,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 ## 19. `dmonitoringd` — 5/5 (100%)
 
 - **Stock Ubuntu Source**: `selfdrive/legacy_monitoring/{driver_monitor.py, dmonitoringd.py}, common/stat_live.py, selfdrive/hybrid_modeld/models/dmonitoring.{h,cc}`
-- **Native C++23 Port**: `android_native/cpp/core/dmonitoring_service.hpp + pipeline.cpp::thread_dmonitoringd`
+- **Native C++23 Port**: `android_native/cpp/core/dmonitoring_service.hpp + android_native/cpp/android/driver_monitoring_model.cpp`
 - **Audit Notes**: 100% bit-exact vs stock driver_monitor.py (500-step trace: max awareness diff 4.996e-16, 0/500 event/mode mismatches) + 39-float DM parser
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |

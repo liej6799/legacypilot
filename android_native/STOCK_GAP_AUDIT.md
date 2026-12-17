@@ -9,8 +9,9 @@ stock-to-Android mappings and their test coverage.
 
 ## 1. Stock process coverage
 
-Android represents **20 of 32** registered stock entries through **19** supervised threads and
-`boardd` functionality inside `pandad`. **12 registered entries** lack an Android service. This
+Android represents **23 of 32** registered stock entries through **22** direct equivalents and
+`boardd` functionality inside `pandad`. Android supervises **23** threads including `encoderd`,
+whose standalone declaration is commented out in stock. **9 registered entries** lack an Android service. This
 includes the partial driver-monitoring model runner and three EON-only processes. A further
 **12 declarations** are commented out in the stock configuration and have their own status table.
 
