@@ -202,7 +202,7 @@ class DrivingPlanner {
       : cp_(cp),
         factor1_(cp.wheelbase - cp.center_to_front),
         factor2_((cp.center_to_front * cp.mass) / (cp.wheelbase * cp.tire_stiffness_rear)),
-        v_desired_filter_(0.0, 2.0, kDtMdl, true) {
+        v_desired_filter_(0.0, 2.0, kDtMdl, false) {
     v_plan_.fill(kMinSpeed);
     v_desired_trajectory_full_.fill(0.0);
     a_desired_trajectory_full_.fill(0.0);
