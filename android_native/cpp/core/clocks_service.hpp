@@ -20,13 +20,9 @@ class ClocksService {
   }
 
   static uint64_t read_arm_cntpct_ms() noexcept {
-#if defined(__aarch64__)
-    uint64_t v = 0;
-    asm volatile("mrs %0, cntpct_el0" : "=r"(v));
-    return v / 19200ULL;  // 19.2 MHz Qualcomm/ARM generic timer (exact clocksd.cc)
-#else
+    // Note: Android ARM64 kernels trap direct EL0 `mrs cntpct_el0` with SIGILL (CNTKCTL_EL1.EL0PCTEN=0);
+    // CLOCK_BOOTTIME reads the ARM generic timer safely via kernel vDSO in nanoseconds.
     return read_clock_ns(CLOCK_BOOTTIME) / 1000000ULL;
-#endif
   }
 
   static ClocksMsg sample() noexcept {
