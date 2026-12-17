@@ -13,6 +13,7 @@ import importlib.util
 import math
 import subprocess
 import sys
+import tempfile
 import types
 from pathlib import Path
 import numpy as np
@@ -240,6 +241,112 @@ int test_process_manager() {
               onroad_stopped, offroad_started, always_alive, got_mmsg, all_dead);
   return (crash_restarted && wd_restarted && onroad_up && offroad_down &&
           onroad_stopped && offroad_started && always_alive && got_mmsg && all_dead) ? 0 : 1;
+}
+
+bool wait_for_manager(const std::function<bool()>& condition) {
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (condition()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return false;
+}
+
+lp::ManagedProcessStatus process_status(const lp::ProcessManager& mgr, const std::string& name) {
+  for (const auto& process : mgr.snapshot()) {
+    if (process.name == name) return process;
+  }
+  throw std::runtime_error("missing process: " + name);
+}
+
+int test_manager_config(const std::string& params_dir) {
+  lp::ServiceBus bus;
+  lp::ParamsStore params(params_dir);
+  lp::ProcessManager mgr(bus, 10, params_dir);
+  auto run = [](lp::ThreadContext& ctx) {
+    while (ctx.running()) {
+      ctx.heartbeat();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  };
+  mgr.register_thread("pandad", lp::ThreadPolicy::AlwaysRun, run);
+  mgr.register_thread("deleter", lp::ThreadPolicy::AlwaysRun, run);
+  mgr.register_thread("proclogd", lp::ThreadPolicy::OnlyOnroad, run);
+  mgr.register_thread("camerad", lp::ThreadPolicy::DriverView, run);
+  mgr.register_thread("ubloxd", lp::ThreadPolicy::Ublox, run);
+
+  lp::DeviceStateMsg device{};
+  device.started = false;
+  bus.device_state.publish(device);
+  mgr.start();
+  if (!process_status(mgr, "pandad").running || !params.get_bool("IsOffroad")) return 1;
+  if (process_status(mgr, "camerad").running || process_status(mgr, "proclogd").running) return 2;
+  if (!params.put_bool("IsDriverViewEnabled", true) ||
+      !wait_for_manager([&] { return process_status(mgr, "camerad").running; })) return 3;
+
+  lp::PandaStateMsg panda{};
+  panda.valid = panda.connected = panda.has_ublox = true;
+  bus.panda_state.publish(panda);
+  device.started = true;
+  bus.device_state.publish(device);
+  if (!wait_for_manager([&] {
+        return process_status(mgr, "ubloxd").running && process_status(mgr, "proclogd").running &&
+               params.get_bool("IsOnroad") && !params.get_bool("IsOffroad");
+      })) return 4;
+  if (!params.put_bool("dp_logging", false) || !params.put_bool("dp_no_gps_ctrl", true) ||
+      !wait_for_manager([&] {
+        return !process_status(mgr, "proclogd").running && !process_status(mgr, "ubloxd").running &&
+               process_status(mgr, "deleter").running;
+      })) return 5;
+  if (!params.put_bool("NOBOARD", true) || !params.put("BLOCK", "camerad,deleter") ||
+      !wait_for_manager([&] {
+        return !process_status(mgr, "pandad").running && !process_status(mgr, "camerad").running &&
+               !process_status(mgr, "deleter").running;
+      })) return 6;
+  if (!params.remove("BLOCK") || !params.remove("NOBOARD") ||
+      !wait_for_manager([&] {
+        return process_status(mgr, "pandad").running && process_status(mgr, "camerad").running &&
+               process_status(mgr, "deleter").running;
+      })) return 7;
+  mgr.stop_all();
+  return params.get_bool("IsOffroad") && !params.get_bool("IsOnroad") ? 0 : 8;
+}
+
+int test_manager_hard_stalls() {
+  for (const bool heartbeat_before_stall : {false, true}) {
+    lp::ServiceBus bus;
+    std::atomic<bool> release{false};
+    std::atomic<int> runs{0};
+    lp::ProcessManager mgr(bus, 10);
+    mgr.register_thread("stalled", lp::ThreadPolicy::AlwaysRun, [&](lp::ThreadContext& ctx) {
+      const int run = ++runs;
+      if (heartbeat_before_stall) ctx.heartbeat();
+      if (run == 1) {
+        while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      while (ctx.running()) {
+        ctx.heartbeat();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    }, 0.08);
+    mgr.start();
+    const bool flagged = wait_for_manager([&] {
+      lp::ManagerStateMsg state{};
+      bus.manager_state.latest(state);
+      auto stalled = process_status(mgr, "stalled");
+      return stalled.running && stalled.should_be_running && !stalled.watchdog_ok &&
+             !stalled.starting && !state.all_critical_running;
+    });
+    const auto sequence = bus.manager_state.sequence();
+    const bool still_publishing = wait_for_manager([&] { return bus.manager_state.sequence() >= sequence + 3; });
+    const bool single_instance = runs.load() == 1;
+    release.store(true);
+    const bool recovered = wait_for_manager([&] {
+      auto status = process_status(mgr, "stalled");
+      return status.running && status.watchdog_ok && status.restarts == 1;
+    });
+    if (!flagged || !still_publishing || !single_instance || !recovered) return 1;
+  }
+  return 0;
 }
 
 int test_controls_manager() {
@@ -595,6 +702,12 @@ int main(int argc, char** argv) {
   if (mode == "pm") {
     return test_process_manager();
   }
+  if (mode == "pm_config" && argc == 3) {
+    return test_manager_config(argv[2]);
+  }
+  if (mode == "pm_stalls") {
+    return test_manager_hard_stalls();
+  }
   if (mode == "controls") {
     const int r = test_controls_manager();
     std::printf("CONTROLS_TEST rc=%d\n", r);
@@ -690,8 +803,11 @@ subprocess.check_call(["clang++-19", "-std=c++23", "-O3", "-pthread", "/tmp/test
 
 # --- SUITE 1: ProcessManager lifecycle, crash recovery & watchdog ---
 print("=== SUITE 1: ProcessManager Lifecycle, Crash Auto-Restart & Watchdog ===")
-r1 = subprocess.run(["/tmp/test_services_parity", "pm"], capture_output=True, text=True, check=True)
-print(" ", r1.stdout.strip().splitlines()[-1])
+r1 = subprocess.run(["/tmp/test_services_parity", "pm"], capture_output=True, text=True, check=True, timeout=10)
+print(" ", next(line for line in r1.stdout.splitlines() if line.startswith("PM_TEST")))
+with tempfile.TemporaryDirectory(prefix="lp_manager_params_") as params_dir:
+    subprocess.run(["/tmp/test_services_parity", "pm_config", params_dir], check=True, timeout=10)
+subprocess.run(["/tmp/test_services_parity", "pm_stalls"], check=True, timeout=10)
 
 # --- SUITE 2: RadarD bit-exact parity vs stock radard.py ---
 print("=== SUITE 2: RadarD vs Stock selfdrive/controls/radard.py (500 steps) ===")

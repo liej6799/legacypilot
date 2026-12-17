@@ -92,9 +92,7 @@ class VisionFrameHub {
   uint64_t seq_ = 0;
 };
 
-// Native C++23 OpenPilot Managed-Thread Runtime (ports selfdrive/manager/manager.py):
-// Supervises 9 independent C++23 service threads (thermald, sensord, camerad, modeld,
-// calibrationd, radard, plannerd, controlsd, ui) over zero-copy ServiceBus + VisionFrameHub.
+// Android service threads share ServiceBus and VisionFrameHub.
 class NativePipeline {
  public:
   NativePipeline(AAssetManager* asset_mgr, std::string cache_dir);
@@ -139,6 +137,7 @@ class NativePipeline {
   void thread_clocksd(ThreadContext& ctx);
   void thread_ubloxd(ThreadContext& ctx);
   void thread_proclogd(ThreadContext& ctx);
+  void thread_deleter(ThreadContext& ctx);
   void thread_ui(ThreadContext& ctx, ANativeWindow* window, int init_w, int init_h);
 
   AAssetManager* asset_mgr_ = nullptr;
@@ -192,8 +191,6 @@ class NativePipeline {
   double model_init_ms_ = 0.0;
 
   // Cross-thread atomic flags
-  std::atomic<bool> model_ready_{false};
-  std::atomic<bool> camera_ready_{false};
   std::atomic<bool> camera_switch_req_{false};
   std::atomic<bool> reset_calib_req_{false};
   std::atomic<bool> is_rhd_{false};
@@ -201,7 +198,6 @@ class NativePipeline {
   std::atomic<bool> experimental_mode_{false};
   std::atomic<bool> is_metric_{true};
   std::atomic<bool> intrinsic_calib_active_{false};
-  std::atomic<bool> onroad_requested_{true};
 };
 
 }  // namespace lp

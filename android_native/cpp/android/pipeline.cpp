@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <thread>
 #include <vector>
@@ -57,9 +58,6 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   pending_h_.store(height, std::memory_order_relaxed);
   size_dirty_.store(false, std::memory_order_relaxed);
 
-  model_ready_.store(false, std::memory_order_release);
-  camera_ready_.store(false, std::memory_order_release);
-  onroad_requested_.store(true, std::memory_order_release);
 
   {
     std::lock_guard clk(cfg_mtx_);
@@ -74,18 +72,24 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   init_cs.can_valid = false;
   bus_.car_state.publish(init_cs);
 
-  // Publish initial DeviceState (started = true so managerd starts Onroad threads immediately)
+  // Start on-road services after thermald sees a fresh Panda ignition state.
   DeviceStateMsg init_dev{};
-  init_dev.started = true;
+  init_dev.started = false;
   bus_.device_state.publish(init_dev);
+  bus_.panda_state.publish(PandaStateMsg{});
 
-  // Create stock-style ProcessManager (managerd @ 2 Hz) and register all 14 driving threads!
-  manager_ = std::make_unique<ProcessManager>(bus_, 500);
+  const std::string params_dir = base_dir_ + "/params";
+  std::error_code params_error;
+  std::filesystem::create_directories(params_dir, params_error);
+  if (params_error) {
+    LP_PIPE_LOGE("manager could not create Params directory: %s", params_error.message().c_str());
+  }
+  manager_ = std::make_unique<ProcessManager>(bus_, 500, params_dir);
   manager_->register_thread("thermald",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_thermald(c); },     6.0);
   manager_->register_thread("pandad",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_pandad(c); },       4.0);
   manager_->register_thread("sensord",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_sensord(c); },      4.0);
-  manager_->register_thread("camerad",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_camerad(c); },      5.0);
-  manager_->register_thread("modeld",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_modeld(c); },       8.0);
+  manager_->register_thread("camerad",      ThreadPolicy::DriverView, [this](ThreadContext& c) { thread_camerad(c); },      5.0);
+  manager_->register_thread("modeld",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_modeld(c); },       8.0, true, 30.0);
   manager_->register_thread("calibrationd", ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_calibrationd(c); }, 5.0);
   manager_->register_thread("locationd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_locationd(c); },    5.0);
   manager_->register_thread("paramsd",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_paramsd(c); },      5.0);
@@ -93,17 +97,18 @@ void NativePipeline::on_surface_ready(ANativeWindow* window, int width, int heig
   manager_->register_thread("radard",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_radard(c); },       5.0);
   manager_->register_thread("plannerd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_plannerd(c); },     5.0);
   manager_->register_thread("controlsd",    ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_controlsd(c); },    4.0);
-  manager_->register_thread("dmonitoringd", ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_dmonitoringd(c); }, 4.0);
-  manager_->register_thread("clocksd",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_clocksd(c); },      5.0);
-  manager_->register_thread("ubloxd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_ubloxd(c); },       5.0);
-  manager_->register_thread("proclogd",     ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_proclogd(c); },     6.0);
-  manager_->register_thread("soundd",       ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_soundd(c); },       4.0);
+  manager_->register_thread("dmonitoringd", ThreadPolicy::DriverView, [this](ThreadContext& c) { thread_dmonitoringd(c); }, 4.0);
+  manager_->register_thread("clocksd",      ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_clocksd(c); },      5.0);
+  manager_->register_thread("ubloxd",       ThreadPolicy::Ublox,      [this](ThreadContext& c) { thread_ubloxd(c); },       5.0);
+  manager_->register_thread("proclogd",     ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_proclogd(c); },     6.0);
+  manager_->register_thread("deleter",      ThreadPolicy::AlwaysRun,  [this](ThreadContext& c) { thread_deleter(c); },      6.0);
+  manager_->register_thread("soundd",       ThreadPolicy::OnlyOnroad, [this](ThreadContext& c) { thread_soundd(c); },       4.0);
   manager_->register_thread("ui",           ThreadPolicy::AlwaysRun,  [this, w = window_, width, height](ThreadContext& c) {
     thread_ui(c, w, width, height);
-  }, 6.0);
+  }, 6.0, true, 15.0);
 
   manager_->start();
-  LP_PIPE_LOGI("ProcessManager started 18 managed openpilot service threads");
+  LP_PIPE_LOGI("ProcessManager started with %zu registered services", manager_->snapshot().size());
 }
 
 void NativePipeline::on_surface_changed(int width, int height) {
@@ -265,15 +270,18 @@ void NativePipeline::thread_thermald(ThreadContext& ctx) {
   ParamsStore params(base_dir_ + "/params");
 
   while (ctx.running()) {
-    const bool onroad = onroad_requested_.load(std::memory_order_acquire);
+    PandaStateMsg ps{};
+    int64_t panda_time_ns = 0;
+    const int64_t now_ns = monotonic_time_ns();
+    const bool has_panda = bus_.panda_state.latest(ps, nullptr, &panda_time_ns) &&
+                           ps.valid && ps.connected && now_ns - panda_time_ns < kPandaStateMaxAgeNs;
+    const bool onroad = has_panda && (ps.ignition_line || ps.ignition_can);
     const auto msg = monitor.sample_device_state(onroad, base_dir_);
     bus_.device_state.publish(msg);
 
     // Live PowerMonitoring & OffroadAlertTracker (exact stock thermald.py)
-    PandaStateMsg ps{};
-    const bool has_ps = bus_.panda_state.latest(ps) && ps.connected;
-    const double now_s = static_cast<double>(monotonic_time_ns()) * 1e-9;
-    if (has_ps) {
+    const double now_s = static_cast<double>(now_ns) * 1e-9;
+    if (has_panda) {
       power_mon.calculate(static_cast<double>(ps.voltage_mv),
                           ps.ignition_line || ps.ignition_can, now_s, 3.0);
     } else {
@@ -542,7 +550,6 @@ void NativePipeline::thread_camerad(ThreadContext& ctx) {
       auto_sensor_k_ = camera.intrinsics();
       active_intrinsics_ = get_active_intrinsics_locked();
     }
-    camera_ready_.store(true, std::memory_order_release);
     LP_PIPE_LOGI("camerad streaming id=%s %dx%d @ %d fps",
                  camera.active_camera_id().c_str(), camera.width(), camera.height(), camera.actual_fps());
     return true;
@@ -658,7 +665,6 @@ void NativePipeline::thread_modeld(ThreadContext& ctx) {
     model_programs_ = static_cast<int>(engine.runner().program_count());
     model_init_ms_ = init_ms;
   }
-  model_ready_.store(true, std::memory_order_release);
   LP_PIPE_LOGI("modeld ready in %.1f ms (CL=%s, kernels=%zu, cache=%zu/%zu, mode=%s)",
                init_ms, engine.cl().device_name.c_str(), engine.runner().kernel_count(),
                engine.runner().cached_program_hits(), engine.runner().program_count(), zc_label);
@@ -1147,7 +1153,7 @@ void NativePipeline::thread_dmonitoringd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 16: clocksd (1 Hz, AlwaysRun) — Monotonic / Wall / Boottime Sync
+// clocksd (1 Hz, OnlyOnroad) — Monotonic / Wall / Boottime Sync
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_clocksd(ThreadContext& ctx) {
   while (ctx.running()) {
@@ -1160,7 +1166,7 @@ void NativePipeline::thread_clocksd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 17: ubloxd (10 Hz, AlwaysRun) — Binary UBX Frame Decoder
+// ubloxd (on-road with a u-blox receiver) — Binary UBX Frame Decoder
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_ubloxd(ThreadContext& ctx) {
   UbloxMsgParser parser;
@@ -1182,20 +1188,24 @@ void NativePipeline::thread_ubloxd(ThreadContext& ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// MANAGED THREAD 18: proclogd + deleter (0.5 Hz, AlwaysRun) — /proc Profiler & Route Quota
+// proclogd (0.5 Hz, OnlyOnroad) — /proc Profiler
 // ---------------------------------------------------------------------------
 void NativePipeline::thread_proclogd(ThreadContext& ctx) {
-  const std::string routes_dir = base_dir_ + "/routes";
-  int tick = 0;
-
   while (ctx.running()) {
     bus_.proc_log.publish(ProcLogService::sample());
-    // Run stock deleter quota check every 30 s (15 ticks @ 0.5 Hz)
-    if ((tick++ % 15) == 0) {
-      (void)DeleterService::step(routes_dir);
-    }
     ctx.heartbeat();
     for (int i = 0; i < 20 && ctx.running(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+}
+
+void NativePipeline::thread_deleter(ThreadContext& ctx) {
+  const std::string routes_dir = base_dir_ + "/routes";
+  while (ctx.running()) {
+    (void)DeleterService::step(routes_dir);
+    for (int slice = 0; slice < 300 && ctx.running(); ++slice) {
+      if (slice % 10 == 0) ctx.heartbeat();
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
@@ -1237,26 +1247,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
   experimental_mode_.store(ui.settings().experimental_mode, std::memory_order_relaxed);
   is_metric_.store(ui.settings().is_metric, std::memory_order_relaxed);
 
-  // STAGE 1: Boot Spinner at 60 FPS until modeld & camerad finish initialization
   const int64_t boot_t0_ns = monotonic_time_ns();
-  while (ctx.running() && (!model_ready_.load(std::memory_order_acquire) ||
-                           !camera_ready_.load(std::memory_order_acquire))) {
-    if (size_dirty_.exchange(false, std::memory_order_acq_rel)) {
-      renderer.resize(pending_w_.load(std::memory_order_relaxed),
-                      pending_h_.load(std::memory_order_relaxed));
-    }
-    const double t_sec = static_cast<double>(monotonic_time_ns() - boot_t0_ns) / 1e9;
-    const float prog = std::min(0.92f, 0.12f + static_cast<float>(t_sec) * 0.25f);
-    ui.set_boot_progress(prog, t_sec > 1.2 ? "Compiling OpenCL GPU kernels..." : "Starting openpilot services...");
-    ui.render_spinner(renderer.width(), renderer.height(), t_sec);
-    renderer.swap_buffers();
-    ctx.heartbeat();
-  }
-  if (!ctx.running()) {
-    ui.destroy();
-    renderer.destroy();
-    return;
-  }
 
   auto build_dev_info = [&]() -> UiDeviceInfo {
     std::lock_guard lk(cfg_mtx_);
@@ -1279,7 +1270,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     info.custom_intrinsics = custom_intrinsics_;
     return info;
   };
-  ui.on_engine_ready(build_dev_info());
+  ui.show_home(build_dev_info());
 
   IntrinsicCalibrator intr_calibrator;
   {
@@ -1320,6 +1311,7 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     experimental_mode_.store(ui.settings().experimental_mode, std::memory_order_relaxed);
     is_metric_.store(ui.settings().is_metric, std::memory_order_relaxed);
     intrinsic_calib_active_.store(ui.needs_intrinsic_calib_camera(), std::memory_order_release);
+    manager_->set_driver_view(ui.needs_intrinsic_calib_camera() || ui.needs_camera_render());
 
     if (ui.settings().reset_calibration_requested) {
       ui.settings().reset_calibration_requested = false;
@@ -1396,6 +1388,9 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
                       pending_h_.load(std::memory_order_relaxed));
     }
 
+    DeviceStateMsg dev{};
+    bus_.device_state.latest(dev);
+    ui.set_started(dev.started);
     drain_touches();
     sync_ui_settings();
 
@@ -1403,7 +1398,6 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     ModelV2Msg md{};
     LiveCalibrationMsg cal{};
     ControlsStateMsg ctrl{};
-    DeviceStateMsg dev{};
     RadarStateMsg rs{};
     ManagerStateMsg mgr{};
     RoadCameraStateMsg cstat{};
@@ -1411,7 +1405,6 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     bus_.model_v2.latest(md);
     bus_.live_calibration.latest(cal);
     bus_.controls_state.latest(ctrl);
-    bus_.device_state.latest(dev);
     bus_.radar_state.latest(rs);
     bus_.manager_state.latest(mgr);
     bus_.road_camera_state.latest(cstat);
@@ -1562,10 +1555,15 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
       }
 
       renderer.clear_screen();
-      renderer.render_camera_and_lanes(
-          static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
-          static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
-          st, draw_out, ui.settings().experimental_mode);
+      if (dev.started) {
+        renderer.render_camera_and_lanes(
+            static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
+            static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h),
+            st, draw_out, ui.settings().experimental_mode);
+      } else {
+        renderer.render_camera_only(static_cast<int>(cam_rect.x), static_cast<int>(cam_rect.y),
+                                    static_cast<int>(cam_rect.w), static_cast<int>(cam_rect.h), st);
+      }
 
       ScreenTransform ui_st = st;
       ui_st.sx_bias += cam_rect.x;
@@ -1582,6 +1580,11 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
                      static_cast<double>(monotonic_time_ns() - pending_touch_down_ns) / 1e6);
         pending_touch_down_ns = 0;
       }
+    } else {
+      renderer.clear_screen();
+      ui.render_overlay(renderer.width(), renderer.height(), t_sec, md.out, ScreenTransform{}, hud,
+                        cal.snap, intr_ui, ctrl, dev, rs, mgr, ps);
+      renderer.swap_buffers();
     }
     ctx.heartbeat();
   }
@@ -1590,6 +1593,8 @@ void NativePipeline::thread_ui(ThreadContext& ctx, ANativeWindow* window, int in
     renderer.release_camera_ahb();
     held_frame.reset();
   }
+  manager_->set_driver_view(false);
+  intrinsic_calib_active_.store(false, std::memory_order_release);
   ui.destroy();
   renderer.destroy();
 }

@@ -124,15 +124,23 @@ void StockUi::set_boot_progress(float progress_01, const std::string& status_tex
   boot_status_ = status_text;
 }
 
-void StockUi::on_engine_ready(const UiDeviceInfo& info) {
+void StockUi::show_home(const UiDeviceInfo& info) {
   dev_info_ = info;
   if (settings_.camera_id.empty()) {
     settings_.camera_id = info.active_camera_id;
   }
   boot_progress_ = 1.0f;
-  screen_ = UiScreen::HomeOnroad;
+  screen_ = started_ ? UiScreen::HomeOnroad : UiScreen::HomeOffroad;
   sidebar_visible_ = false;
-  LP_SUI_LOGI("StockUi transitioned Spinner -> HomeOnroad");
+}
+
+void StockUi::set_started(bool started) {
+  if (started == started_) return;
+  started_ = started;
+  if (screen_ == UiScreen::HomeOnroad || screen_ == UiScreen::HomeOffroad) {
+    screen_ = started ? UiScreen::HomeOnroad : UiScreen::HomeOffroad;
+    sidebar_visible_ = false;
+  }
 }
 
 void StockUi::update_device_info(const UiDeviceInfo& info) {
@@ -547,7 +555,7 @@ void StockUi::draw_offroad_home(int fb_w, int fb_h, float s, const HudMetrics& h
                          setup_card.w - 96.0f * s, 105.0f * s};
   canvas_.fill_rounded_rect(start_btn, 10.0f * s, kColBluePrimary);
   canvas_.draw_text_in_rect(FontStyle::InterMedium, 42.0f * s, start_btn,
-                            "Start Onroad View", kColWhite, TextAlign::Center);
+                            "Camera Preview", kColWhite, TextAlign::Center);
 }
 
 // ---------------------------------------------------------------------------
@@ -829,14 +837,14 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
       y += 86.0f * s;
     }
 
-    // Live Managed Threads card (exact openpilot managerState visibility — up to 18 threads, 2x9 grid)
+    // Live service status from managerState.
     const UiRect pcard{inner_x, y + 14.0f * s, inner_w, panel.bottom() - (y + 36.0f * s)};
     canvas_.fill_rounded_rect(pcard, 20.0f * s, UiColor::hex(0x1E1E1E),
                               1.5f * s, UiColor::rgba8(255, 255, 255, 35));
     canvas_.draw_text(FontStyle::InterMedium, 30.0f * s, pcard.x + 30.0f * s, pcard.y + 32.0f * s,
                       "Managed Driving Service Threads (managerd)", kColWhite, TextAlign::Left, true);
 
-    const size_t n_procs = std::min<size_t>(manager_state.processes.size(), 18);
+    const size_t n_procs = manager_state.processes.size();
     const size_t rows_per_col = std::max<size_t>(1, (n_procs + 1) / 2);
     const float col_w = (pcard.w - 60.0f * s) * 0.5f;
     const float avail_h = std::max(120.0f * s, pcard.h - 76.0f * s);
@@ -848,19 +856,25 @@ void StockUi::draw_settings(int fb_w, int fb_h, float s, const HudMetrics& hud,
       const float rx = pcard.x + 30.0f * s + col * col_w;
       const float ry = pcard.y + 74.0f * s + row * row_step;
 
-      const UiColor dot_col = p.running ? kColToggleOn : (p.should_be_running ? kColDanger : UiColor::hex(0x666666));
+      const bool healthy = p.running && p.watchdog_ok;
+      const bool failed = !p.starting && (p.running || p.should_be_running) && !healthy;
+      const UiColor dot_col = healthy ? kColToggleOn : (failed ? kColDanger : UiColor::hex(0x666666));
       canvas_.fill_circle(rx + 10.0f * s, ry, 8.0f * s, dot_col);
       canvas_.draw_text(FontStyle::InterMedium, 25.0f * s, rx + 30.0f * s, ry,
                         p.name, kColWhite, TextAlign::Left, true);
 
       char stat[64];
-      if (p.running) {
+      if (p.starting) {
+        std::snprintf(stat, sizeof(stat), "STARTING");
+      } else if (failed) {
+        std::snprintf(stat, sizeof(stat), "UNHEALTHY (rst:%u)", p.restarts);
+      } else if (healthy) {
         std::snprintf(stat, sizeof(stat), "%.1f Hz (rst:%u)", p.hz, p.restarts);
       } else {
         std::snprintf(stat, sizeof(stat), "STOPPED (rst:%u)", p.restarts);
       }
       canvas_.draw_text(FontStyle::Mono, 20.0f * s, rx + col_w - 24.0f * s, ry,
-                        stat, p.running ? UiColor::hex(0x80D8A6) : UiColor::hex(0x999999),
+                        stat, healthy ? UiColor::hex(0x80D8A6) : (failed ? kColDanger : UiColor::hex(0x999999)),
                         TextAlign::Right, true);
     }
   }
@@ -1126,9 +1140,11 @@ void StockUi::render_overlay(int fb_w, int fb_h,
       return;
     case UiScreen::HomeOnroad: {
       const UiRect cam_rect = get_onroad_camera_rect(fb_w, fb_h);
-      draw_onroad_hud(cam_rect, s, time_sec, model_out, st, hud, calib_snap, controls, radar_state);
+      if (device_state.started) {
+        draw_onroad_hud(cam_rect, s, time_sec, model_out, st, hud, calib_snap, controls, radar_state);
+      }
       if (sidebar_visible_) {
-        draw_sidebar(fb_w, fb_h, s, hud, device_state, panda_state, true);
+        draw_sidebar(fb_w, fb_h, s, hud, device_state, panda_state, device_state.started);
       }
       break;
     }
@@ -1251,7 +1267,7 @@ void StockUi::handle_tap(float x, float y) {
     if (close_btn.contains(x, y)) {
       cam_dropdown_open_ = false;
       intr_dropdown_open_ = false;
-      screen_ = UiScreen::HomeOnroad;
+      screen_ = started_ ? UiScreen::HomeOnroad : UiScreen::HomeOffroad;
       sidebar_visible_ = false;
       return;
     }

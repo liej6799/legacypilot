@@ -446,6 +446,7 @@ struct ManagedProcessStatus {
   uint32_t restarts = 0;
   double hz = 0.0;
   int64_t last_heartbeat_age_ms = 0;
+  bool starting = false;
 };
 
 struct LiveTorqueParametersMsg {
@@ -485,6 +486,7 @@ struct PandaStateMsg {
   bool connected = false;
   bool comms_healthy = false;
   bool bootstub = false;
+  bool has_ublox = false;
   uint8_t panda_type = 0;  // PandaType enum
   std::string panda_type_str = "UNKNOWN";
   std::string serial;
@@ -523,6 +525,8 @@ struct PandaStateMsg {
   std::array<PandaCanBusHealth, 3> can_health{};
   bool valid = false;
 };
+
+inline constexpr int64_t kPandaStateMaxAgeNs = 2'500'000'000LL;
 
 struct CanFrameMsg {
   uint32_t address = 0;

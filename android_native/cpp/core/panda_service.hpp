@@ -1171,6 +1171,7 @@ class PandaDaemon {
 
     msg.connected = true;
     msg.bootstub = panda_->is_bootstub();
+    msg.has_ublox = panda_->hw_type() == PandaType::GreyPanda;
     msg.panda_type = static_cast<uint8_t>(panda_->hw_type());
     msg.panda_type_str = panda_type_name(panda_->hw_type());
     msg.serial = panda_->hw_serial();

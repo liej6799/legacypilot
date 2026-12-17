@@ -97,7 +97,8 @@ class StockUi {
 
   // Transitions out of boot spinner once camera & DrivingEngine are ready
   void set_boot_progress(float progress_01, const std::string& status_text);
-  void on_engine_ready(const UiDeviceInfo& info);
+  void show_home(const UiDeviceInfo& info);
+  void set_started(bool started);
   void update_device_info(const UiDeviceInfo& info);
   void on_intrinsics_solved(const UiDeviceInfo& info);
 
@@ -178,6 +179,7 @@ class StockUi {
   UiTexture tex_icon_settings_{};
 
   UiScreen screen_ = UiScreen::Spinner;
+  bool started_ = false;
   SettingsTab settings_tab_ = SettingsTab::Device;
   bool sidebar_visible_ = false;
   bool cam_dropdown_open_ = false;

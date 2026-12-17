@@ -10,6 +10,8 @@
 
 ## Service-by-Service Audit
 
+The [manager inventory](MANAGER_INVENTORY.md) lists the 32 entries actually registered by stock `manager.py`, their startup conditions, and the Android implementations. The gap scanner's 44-entry count includes 12 commented-out declarations. The [symbol dump](MANAGER_SYMBOLS.tsv) indexes the source for the implemented services.
+
 | Service | Macros/Consts | State Vars | Functions | Total | Status | Verified Parity / Notes |
 |---|---:|---:|---:|---:|---|---|
 | [**`common`**](BIT_PERFECT_SPEC.md#common) | `6/6` | `2/2` | `4/4` | `12/12` | 🟢 **100%** | Geometry, Euler/quaternion, warp matrices, FirstOrderFilter & Ratekeeper verified bit-exact |
@@ -17,7 +19,7 @@
 | [**`modeld`**](BIT_PERFECT_SPEC.md#modeld) | `5/5` | `4/4` | `4/4` | `13/13` | 🟢 **100%** | OpenCL FP16 IMAGE=2 Thneed, 512x256 YUV warp & full 5960-float ModelOutput unpacking verified |
 | [**`calibrationd`**](BIT_PERFECT_SPEC.md#calibrationd) | `5/5` | `1/1` | `4/4` | `10/10` | 🟢 **100%** | 100% bit-exact vs stock calibrationd.py (2500 steps, 0 mismatches, max err 4.16e-17 rad) |
 | [**`sensord`**](BIT_PERFECT_SPEC.md#sensord) | `1/1` | `2/2` | `3/3` | `6/6` | 🟢 **100%** | NDK ASensorManager Gyro + Uncalibrated Gyro + Accel @ 100 Hz + Mag @ 50 Hz with monotonic sync |
-| [**`managerd`**](BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 18 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified |
+| [**`managerd`**](BIT_PERFECT_SPEC.md#managerd) | `2/2` | `1/1` | `3/3` | `6/6` | 🟢 **100%** | 19 managed threads with Params scheduling, startup and heartbeat deadlines, and cooperative restart |
 | [**`ui`**](BIT_PERFECT_SPEC.md#ui) | `1/1` | `1/1` | `4/4` | `6/6` | 🟢 **100%** | Stock GLES 3.2 UI, HarfBuzz GPOS Inter/Mono fonts, < 3 ms touch latency, uiPlan MPC path, OffroadAlert banners & DM face icon |
 | [**`soundd`**](BIT_PERFECT_SPEC.md#soundd) | `1/1` | `1/1` | `1/1` | `3/3` | 🟢 **100%** | Native Android AAudio 14th managed thread synthesizing stock openpilot chimes/warnings from ControlsStateMsg::audible_alert |
 | [**`thermald`**](BIT_PERFECT_SPEC.md#thermald) | `4/4` | `2/2` | `4/4` | `10/10` | 🟢 **100%** | Thermal hysteresis (5.4e-13 C), Android sysfs, PowerMonitoring & OffroadAlertTracker verified |
@@ -43,7 +45,7 @@
 
 ## Verified Benchmarks & Parity Tests
 
-- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all **18** supervised threads incl. `pandad`, `soundd`, `dmonitoringd`, `clocksd`, `ubloxd`, `proclogd` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)
+- **Android NDK 28.2 arm64-v8a Build**: `gradle assembleDebug` — **BUILD SUCCESSFUL** (all **19** supervised threads incl. `pandad`, `soundd`, `dmonitoringd`, `clocksd`, `ubloxd`, `proclogd` + static ACADOS v0.2.2 + Rednose C++/Eigen EKFs linked cleanly into `liblegacypilot_native.so`, zero Python, zero extra `.so` files)
 - **Automated Ubuntu C++23 vs. Stock OpenPilot Parity Suites (All 26/26 Passing)**:
   - `android_native/tests/run_route_replay_comparison.py`: **PASS (Real comma.ai `DEMO_ROUTE` `a2a0ccea32023010|2023-07-27--13-01-19` Seg 2, `TOYOTA COROLLA TSS2 2019`)** — 30 real `1928x1208` highway frames (`FP32` path `0.19 mm` `r=1.000000`, Android APK `FP16` path `3.92 mm` `r=1.000000`), `220,374` real CAN frames (`143,394/143,394` wire round-trips `0` diffs, `6,000/6,000` `CanMonitor` valid, `2,000/2,000` ACC `0` violations), `6,000` engaged controller ticks (`LatControlTorque` `1.22e-15` vs stock Python / `r=0.99634` vs logged car; `LongControl` `5.55e-17` vs stock Python / `r=0.99628` `0.0117 m/s²` vs logged car), `1,199` ACADOS `LateralMpc` (`r=0.99932`, `4.3e-5 1/m`), `1,199` `LiveCalibrator` (`3.25e-19 rad`), `19,772` Rednose EKF events (`1,199/1,199` valid)
   - `android_native/tests/run_services_parity.py`: **8 / 8 PASS** (`ProcessManager`, `RadarD` `1.42e-13`, `DesireHelper` `3.33e-16`, `LongitudinalPlanner` helpers `9.15e-14`, `ThermalMonitor` `5.40e-13 C`, `ControlsManager` alerts & `NoOutput`, `SafetyModel` limits/pedals/heartbeat, `ControlsManager` 5-state machine + 14 fault-injection modes)

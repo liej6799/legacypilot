@@ -148,15 +148,15 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 
 - **Stock Ubuntu Source**: `selfdrive/manager/{manager.py, process.py, process_config.py}`
 - **Native C++23 Port**: `android_native/cpp/core/{process_manager.hpp, params_store.hpp}`
-- **Audit Notes**: 18 managed threads, policies, watchdog, crash auto-restart & atomic ParamsStore verified
+- **Audit Notes**: 19 managed threads with Params scheduling, startup and heartbeat deadlines, and cooperative restart
 
 | Kind | Stock OpenPilot Symbol / Value | Native C++23 Port Symbol & File | Status | Verification / Parity |
 |---|---|---|---|---|
 | `MACRO` | `MANAGER_LOOP_MS = 500 (2 Hz), WATCHDOG_MAX_DT (4-8 s)` | `ProcessManager period_ms=500 + per-thread watchdog_max_dt_s` | 🟢 Bit-Exact | Verified live |
-| `MACRO` | `ThreadPolicy: always_run, only_onroad, only_offroad` | `enum class ThreadPolicy (process_manager.hpp)` | 🟢 Bit-Exact | Exact policy enum |
-| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (18 threads) |
-| `FUNC` | `ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}` | `ManagedThread::{start, request_stop, join, check_watchdog, status}` | 🟢 Bit-Exact | Crash & stall tests passing |
-| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{supervisor_loop, start, stop_all}` | 🟢 Bit-Exact | 18 threads registered |
+| `MACRO` | `ThreadPolicy: always_run, only_onroad, only_offroad, driverview, ublox` | `enum class ThreadPolicy (process_manager.hpp)` | 🟢 Bit-Exact | Android scheduling policies |
+| `STATE` | `ManagedProcessStatus {name, running, should_be_running, watchdog_ok, restarts, hz}` | `ManagedProcessStatus + ManagerStateMsg (service_bus.hpp)` | 🟢 Bit-Exact | Published @ 2 Hz (19 threads) |
+| `FUNC` | `ManagerProcess::{start, stop, restart, check_watchdog, get_process_state_msg}` | `ManagedThread::{start, request_stop, join, check_watchdog, get_state}` | 🟢 Bit-Exact | Host-tested cooperative restart. Hard-hang restart requires process isolation. |
+| `FUNC` | `ensure_running + manager_thread + manager_cleanup` | `ProcessManager::{ensure_running_once, start, stop_all}` | 🟢 Bit-Exact | 19 threads registered |
 | `FUNC` | `Persistent Params key-value store (atomic put/get/remove)` | `ParamsStore::{put, get, get_bool, put_bool, remove} (params_store.hpp)` | 🟢 Bit-Exact | Suite 7 atomic rename verified |
 
 <a id="ui"></a>
@@ -172,7 +172,7 @@ Every **MACRO / CONSTANT / TUNING TABLE**, **STATE VARIABLE / DATA STRUCTURE**, 
 | `STATE` | `UiScreen {Spinner, HomeOnroad, HomeOffroad, Settings, IntrinsicCalib}` | `UiScreen + SettingsTab (stock_ui.hpp)` | 🟢 Bit-Exact | Live verified |
 | `FUNC` | `GlRenderer EGL window + offscreen Pbuffer context` | `GlRenderer::{init_egl, init_offscreen_pbuffer, render_camera_and_lanes}` | 🟢 Bit-Exact | Decoupled < 3 ms touch |
 | `FUNC` | `HarfBuzz OpenType GPOS kerning atlas + text layout` | `UiCanvas + bake_ui_assets.py (ui_canvas.cpp)` | 🟢 Bit-Exact | 6 stock weights baked |
-| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (18-thread 2x9 grid), DM face icon` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
+| `FUNC` | `Stock Spinner, Sidebar, OnroadHud, OnroadAlerts, OffroadHome (OffroadAlert banners), Settings (managed-service status), DM face icon` | `StockUi::draw_* (stock_ui.cpp)` | 🟢 Bit-Exact | Live verified on POCO X6 5G |
 | `FUNC` | `Render uiPlan MPC trajectory path` | `thread_ui -> bus_.ui_plan -> render_camera_and_lanes (pipeline.cpp)` | 🟢 Bit-Exact | Wired to ACADOS uiPlan |
 
 <a id="soundd"></a>

@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Generate the manager process matrix and source symbol dump with Universal Ctags."""
+
+import argparse
+import ast
+import csv
+import json
+import re
+import subprocess
+import tokenize
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = "selfdrive/manager/process_config.py"
+PIPELINE = "android_native/cpp/android/pipeline.cpp"
+CORE = "android_native/cpp/core/"
+ANDROID = "android_native/cpp/android/"
+ACTIVITY = "android_native/app/app/src/main/java/com/legacypilot/nativeapp/MainActivity.kt"
+SOURCE_SUFFIXES = {".py", ".pyx", ".c", ".cc", ".cpp", ".h", ".hpp", ".cl", ".kt"}
+EXCLUDED = {"test", "tests", "testdata", "translations"}
+
+# Service-owned sources and selected shared dependencies. Paths and globs are repo-relative.
+SOURCES = {
+    "manager": ("selfdrive/manager/{manager,process,process_config,helpers}.py common/{params.cc,params.h}",
+                CORE + "{process_manager,params_store,service_bus,ratekeeper}.hpp " + ANDROID + "{pipeline,jni_bridge}.*"),
+    "camerad": ("selfdrive/camerad", ANDROID + "camera_ndk.* " + CORE + "{camera_math,intrinsic_calibrator}.hpp"),
+    "clocksd": ("system/clocksd", CORE + "clocks_service.hpp"),
+    "proclogd": ("system/proclogd", CORE + "system_services.hpp"),
+    "modeld": ("selfdrive/legacy_modeld selfdrive/hybrid_modeld",
+               CORE + "{driving_engine,model_output,thneed_runner,cl_loader,cl_preprocess}.*"),
+    "sensord": ("system/sensord/{sensors,sensors_qcom.cc,sensors_qcom2.cc}", ANDROID + "sensor_ndk.*"),
+    "ui": ("selfdrive/ui/{ui.cc,ui.h,qt}", ANDROID + "{stock_ui,gl_renderer,ui_canvas}.* " + ACTIVITY),
+    "soundd": ("selfdrive/ui/soundd", ANDROID + "sound_ndk.*"),
+    "locationd": ("selfdrive/locationd/{locationd.cc,locationd.h,liblocationd.cc,helpers.py} "
+                  "selfdrive/locationd/models/{live_kf.*,constants.py}",
+                  CORE + "location_service.hpp android_native/cpp/generated/rednose/live* " + ACTIVITY),
+    "boardd": ("selfdrive/boardd panda/board/{can_definitions.h,safety.h,safety_declarations.h}",
+               CORE + "{panda_service,safety_model}.hpp"),
+    "calibrationd": ("selfdrive/locationd/calibrationd.py", CORE + "{live_calibration,intrinsic_calibrator}.hpp"),
+    "torqued": ("selfdrive/locationd/torqued.py", CORE + "torque_service.hpp"),
+    "controlsd": ("selfdrive/controls/controlsd.py selfdrive/controls/lib/{alertmanager,events,drive_helpers,"
+                  "latcontrol*,longcontrol,pid,vehicle_model}.py",
+                  CORE + "{controls_service,alert_manager,events_table,drive_helpers,latcontrol,longcontrol,"
+                  "pid_controller,vehicle_model,safety_model}.hpp"),
+    "deleter": ("selfdrive/loggerd/deleter.py", CORE + "system_services.hpp"),
+    "dmonitoringd": ("selfdrive/legacy_monitoring/{dmonitoringd,driver_monitor}.py", CORE + "dmonitoring_service.hpp"),
+    "dmonitoringmodeld": ("selfdrive/hybrid_modeld/{dmonitoringmodeld.cc,models/dmonitoring.*}",
+                           CORE + "dmonitoring_service.hpp"),
+    "pandad": ("selfdrive/boardd/{pandad.py,set_time.py} panda/__init__.py",
+               CORE + "panda_service.hpp " + ACTIVITY),
+    "paramsd": ("selfdrive/locationd/{paramsd.py,models/car_kf.py}",
+                CORE + "{params_service,params_store}.hpp android_native/cpp/generated/rednose/car*"),
+    "ubloxd": ("system/ubloxd", CORE + "ublox_service.hpp"),
+    "plannerd": ("selfdrive/controls/plannerd.py selfdrive/controls/lib/{lateral_planner,longitudinal_planner,"
+                 "desire_helper}.py selfdrive/controls/lib/{lateral_mpc_lib,longitudinal_mpc_lib}/*mpc.py",
+                 CORE + "{planner_service,acados_mpc}.hpp android_native/cpp/generated/{lat_mpc,long_mpc}/acados_solver_*"),
+    "radard": ("selfdrive/controls/radard.py common/kalman/simple_kalman.py", CORE + "radar_service.hpp"),
+    "thermald": ("selfdrive/thermald", CORE + "thermal_service.hpp"),
+}
+
+MERGED = {"boardd": "pandad"}
+NOTES = {
+    "boardd": "Stock entry has enabled=False. Android board I/O runs inside pandad.",
+    "deleter": "Route cleanup runs separately from process logging.",
+    "modeld": "Stock chooses the hybrid or legacy model with dp_0813. Android uses its portable driving model.",
+    "dmonitoringd": "Android currently runs with an empty DriverStateMsg and passive wheel-touch monitoring.",
+    "dmonitoringmodeld": "Android has the crop and output parser. The front-camera model runner is missing.",
+    "locationd": "Android supplies device GPS through LocationManager.",
+    "pandad": "Android uses USB. Vehicle-specific CAN integration is open and the pipeline uses NoOutput.",
+    "clocksd": "Android derives modem uptime from CLOCK_BOOTTIME.",
+    "sensord": "Android uses NDK sensor APIs.",
+}
+
+
+def source_files(patterns):
+    files = set()
+    for pattern in patterns.split():
+        match = re.search(r"{([^{}]+)}", pattern)
+        expanded = [pattern] if match is None else [
+            pattern[:match.start()] + part + pattern[match.end():] for part in match[1].split(",")
+        ]
+        for item in expanded:
+            paths = list(ROOT.glob(item))
+            if not paths:
+                raise ValueError(f"Source selection matched no paths: {item}")
+            for path in paths:
+                for candidate in path.rglob("*") if path.is_dir() else [path]:
+                    relative = candidate.relative_to(ROOT)
+                    if (candidate.is_file() and relative.suffix in SOURCE_SUFFIXES
+                            and not EXCLUDED.intersection(relative.parts)):
+                        files.add(relative.as_posix())
+    return sorted(files)
+
+
+def stock_processes(src):
+    tree = ast.parse(src)
+    registered = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "procs" for target in node.targets))
+    for call in registered.elts:
+        kind = call.func.id
+        callback_index = {"NativeProcess": 3, "PythonProcess": 2}.get(kind)
+        callback = ast.unparse(call.args[callback_index]) if callback_index is not None else "always_run"
+        enabled = next((ast.unparse(kw.value) for kw in call.keywords if kw.arg == "enabled"), "True")
+        yield call.args[0].value, kind, ast.unparse(call.args[1]), callback, enabled, call.lineno
+
+
+def commented_processes():
+    with (ROOT / CONFIG).open(encoding="utf-8") as stream:
+        comments = tokenize.generate_tokens(stream.readline)
+        for token in comments:
+            if token.type != tokenize.COMMENT:
+                continue
+            match = re.match(r'#\s*(?:Native|Python|Daemon)Process\("([^"]+)"', token.string)
+            if match:
+                yield match[1], token.start[0]
+
+
+def android_registrations():
+    pattern = re.compile(r'register_thread\("([^"]+)",\s*ThreadPolicy::(\w+)')
+    return {
+        match[1]: (match[2], line_number)
+        for line_number, line in enumerate((ROOT / PIPELINE).read_text().splitlines(), 1)
+        for match in pattern.finditer(line)
+    }
+
+
+def link(path, line=None, label=None):
+    anchor = f"#L{line}" if line else ""
+    return f"[{label or Path(path).name}](../{path}{anchor})"
+
+
+def write_matrix(path, stock, commented, android, sections):
+    registered = {row[0] for row in stock}
+    omitted = ", ".join(link(CONFIG, line, name) for name, line in commented)
+    direct = len(registered & android.keys())
+    merged = len(registered & MERGED.keys())
+    with path.open("w", encoding="utf-8") as out:
+        def write(value=""):
+            print(value, file=out)
+
+        write("# Manager service inventory")
+        write()
+        write(f"[manager.py](../selfdrive/manager/manager.py) calls "
+              f"[ensure_running](../selfdrive/manager/process.py) with the registry from "
+              f"[process_config.py](../{CONFIG}). A process starts when its enabled expression and callback "
+              "both pass and its name is absent from the manager's ignore list.")
+        write()
+        write(f"- **{len(stock)} stock registry entries**, including the disabled `boardd` entry. "
+              f"**{direct}** have direct Android registrations. "
+              f"Android runs **{merged}** inside another service thread.")
+        write(f"- **{len(stock) - direct - merged} stock entries** have no Android thread or merged equivalent. "
+              f"The **{len(commented)} commented-out declarations** are {omitted}.")
+        write("- Stock ignores Athena and upload on unregistered devices, Panda with `NOBOARD`, "
+              "logging processes with `dp_logging` disabled, and u-blox with `dp_no_gps_ctrl` enabled. "
+              "`BLOCK` adds an explicit process deny list. `PREPAREONLY` skips the run loop.")
+        write("- The supervisor is outside the managed-process registry. Android uses "
+              f"{link(CORE + 'process_manager.hpp')} and {link(PIPELINE)}.")
+        write()
+        write("## Runtime policies")
+        write()
+        write("Stock reads the started state from `deviceState` and publishes `managerState`. "
+              "`driverview` runs when started or when `IsDriverViewEnabled` is set. "
+              "`logging` runs on-road unless a non-car configuration disables logging. "
+              "`ublox` requires on-road state and u-blox availability. "
+              "`notcar` runs on-road with `CarParams.notCar` set.")
+        write()
+        write("Android starts off-road. Its supervisor follows `device_state.started`, which requires "
+              "fresh Panda ignition and a thermal status below `Danger`. The camera preview and "
+              "calibration screens request driver-view scheduling independently.")
+        write()
+        write("Android reads `NOBOARD`, `BLOCK`, `dp_logging`, `dp_no_gps_ctrl`, and "
+              "`IsDriverViewEnabled` from the app's `files/params` directory. `NOBOARD` and "
+              "`BLOCK` may also come from the environment. The supervisor publishes `IsOnroad`, "
+              "`IsOffroad`, and `UbloxAvailable` in the same directory.")
+        write()
+        write("The watchdog detects missed startup and operating heartbeats and requests a cooperative stop. "
+              "A stuck worker stays unhealthy while the supervisor continues monitoring other services. "
+              "The worker can restart after it exits. A permanently stuck worker forces app-process "
+              "termination if pipeline shutdown reaches its five-second deadline.")
+        write()
+        write("| Stock entry | Type | Stock target | Stock callback | Enabled | Android scheduling | Notes |")
+        write("| --- | --- | --- | --- | --- | --- | --- |")
+        for name, kind, target, callback, enabled, line in stock:
+            if name in android:
+                policy, native_line = android[name]
+                native = link(PIPELINE, native_line, policy)
+            elif name in MERGED:
+                host = MERGED[name]
+                policy, native_line = android[host]
+                native = f"Merged into {link(PIPELINE, native_line, host)} (`{policy}`)"
+            else:
+                native = "Partial helpers" if name in sections else "Missing"
+            write(f"| {link(CONFIG, line, name)} | {kind} | `{target}` | `{callback}` | `{enabled}` | "
+                  f"{native} | {NOTES.get(name, '')} |")
+        write()
+        write("## Source symbols")
+        write()
+        write("Open [MANAGER_SYMBOLS.tsv](MANAGER_SYMBOLS.tsv) and filter the `services` column for the process "
+              "name. Each row contains the source side, file, line, kind, scope, symbol, type, signature, and "
+              "the start of its declaration. Shared files carry multiple service names. Android thread "
+              "entry points and their locals carry the service name alongside `manager`.")
+        write()
+        write("The dump indexes the source selections below, including the manager, Android implementations and "
+              "the partial driver-monitoring model helpers. It includes parser-recognized macros, types, functions, "
+              "parameters, globals, fields, enum values, and locals. Preprocessor branches are indexed from source. "
+              "External libraries, tests, transitive dependencies outside the selections, and symbols the parser "
+              "cannot resolve are outside the inventory. See [BIT_PERFECT_SPEC.md](BIT_PERFECT_SPEC.md) for "
+              "the existing stock-to-Android parity mappings.")
+        write()
+        for service, sides in sections.items():
+            write(f"### {service}")
+            write()
+            for side, files in sides.items():
+                write(f"- **{side.title()}** — " + ", ".join(link(file, label=file) for file in files))
+            write()
+        write("Regenerate with `python3 android_native/tools/dump_manager_inventory.py` and Universal Ctags with JSON support.")
+
+
+def get_tags(ctags, paths):
+    result = subprocess.run(
+        [ctags, "--options=NONE", "--output-format=json", "--fields=+nKS", "--sort=no",
+         "--kinds-C=+lpxzD", "--kinds-C++=+lpxzADNZ", "--kinds-Python=+lz",
+         "--map-C=+.cl", "--map-Python=+.pyx", "-f", "-", *paths],
+        cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE,
+    )
+    for line in result.stdout.splitlines():
+        tag = json.loads(line)
+        if tag["_type"] == "tag" and tag.get("line") and "nameref" not in tag:
+            yield tag
+
+
+def python_bindings(path):
+    class Bindings(ast.NodeVisitor):
+        def __init__(self):
+            self.scope = []
+            self.tags = {}
+
+        def add(self, node, kind, name, scope=None):
+            if scope is None:
+                scope = ".".join(item[0] for item in self.scope)
+            self.tags.setdefault((kind, scope, name), {
+                "path": path, "line": node.lineno, "kind": kind, "scope": scope, "name": name,
+            })
+
+        def visit_ClassDef(self, node):
+            self.scope.append((node.name, "member"))
+            self.generic_visit(node)
+            self.scope.pop()
+
+        def visit_FunctionDef(self, node):
+            self.scope.append((node.name, "local"))
+            self.generic_visit(node)
+            self.scope.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Lambda(self, node):
+            self.scope.append((f"<lambda@{node.lineno}>", "local"))
+            self.generic_visit(node)
+            self.scope.pop()
+
+        def visit_ListComp(self, node):
+            self.scope.append((f"<comprehension@{node.lineno}>", "local"))
+            self.generic_visit(node)
+            self.scope.pop()
+
+        visit_DictComp = visit_SetComp = visit_GeneratorExp = visit_ListComp
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Store):
+                self.add(node, self.scope[-1][1] if self.scope else "variable", node.id)
+
+        def visit_arg(self, node):
+            if self.scope:
+                self.add(node, "parameter", node.arg)
+
+        def visit_Attribute(self, node):
+            if (isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name)
+                    and node.value.id in {"self", "cls"}):
+                classes = [index for index, (_, kind) in enumerate(self.scope) if kind == "member"]
+                if classes:
+                    scope = ".".join(item[0] for item in self.scope[:classes[-1] + 1])
+                    self.add(node, "member", node.attr, scope)
+            self.generic_visit(node)
+
+    visitor = Bindings()
+    visitor.visit(ast.parse((ROOT / path).read_text(encoding="utf-8")))
+    return visitor.tags
+
+
+def symbol_services(services, tag, android):
+    if tag["path"] not in {PIPELINE, ANDROID + "pipeline.hpp"}:
+        return services
+    match = re.search(r"(?:^|::)thread_(\w+)(?:$|::)", tag.get("scope", ""))
+    thread = match[1] if match else tag["name"].removeprefix("thread_")
+    if thread not in android:
+        return services
+    return services | {thread} | {name for name, host in MERGED.items() if host == thread}
+
+
+def write_symbols(path, ctags, sections, android):
+    index = defaultdict(set)
+    for service, sides in sections.items():
+        for side, files in sides.items():
+            for file in files:
+                index[side, file].add(service)
+
+    paths = sorted({file for _, file in index})
+    tagged = defaultdict(list)
+    for tag in get_tags(ctags, paths):
+        tagged[tag["path"]].append(tag)
+    for file in paths:
+        if file.endswith(".py"):
+            existing = {(tag["kind"], tag.get("scope", ""), tag["name"]) for tag in tagged[file]}
+            tagged[file].extend(tag for key, tag in python_bindings(file).items() if key not in existing)
+
+    with path.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(("services", "side", "file", "line", "kind", "scope", "name", "type", "signature", "source"))
+        for (side, file), services in sorted(index.items(), key=lambda entry: (entry[0][0] != "stock", entry[0][1])):
+            lines = (ROOT / file).read_text(encoding="utf-8", errors="replace").splitlines()
+            seen = set()
+            for tag in sorted(tagged[file], key=lambda item: (item["line"], item.get("scope", ""), item["name"])):
+                signature = tag.get("signature", "")
+                scope = tag.get("scope", "")
+                symbol = (tag["line"], tag["kind"], scope, tag["name"], signature)
+                if symbol in seen:
+                    continue
+                seen.add(symbol)
+                line = " ".join(lines[tag["line"] - 1].split())
+                prefix = line if len(line) <= 180 else line[:177] + "..."
+                kind = tag["kind"]
+                if kind in {"member", "variable", "local"} and (
+                        re.search(r"\b(?:constexpr|consteval)\b", line) or
+                        (kind == "variable" and file.endswith(".py") and tag["name"].isupper())):
+                    kind = "constant"
+                assigned = symbol_services(services, tag, android)
+                writer.writerow((",".join(sorted(assigned)), side, file, tag["line"], kind,
+                                 scope, tag["name"], tag.get("typeref", "").removeprefix("typename:"),
+                                 signature, prefix))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ctags", default="ctags", help="Universal Ctags executable with JSON support")
+    args = parser.parse_args()
+    stock_src = (ROOT / CONFIG).read_text(encoding="utf-8")
+    stock = list(stock_processes(stock_src))
+    commented = list(commented_processes())
+    android = android_registrations()
+    if (android.keys() | MERGED.keys()) - SOURCES.keys():
+        parser.error("Update SOURCES for every new Android service registration.")
+    sections = {
+        name: {"stock": source_files(stock_paths), "android": source_files(native_paths)}
+        for name, (stock_paths, native_paths) in sorted(SOURCES.items())
+    }
+    output = ROOT / "android_native"
+    write_symbols(output / "MANAGER_SYMBOLS.tsv", args.ctags, sections, android)
+    write_matrix(output / "MANAGER_INVENTORY.md", stock, commented, android, sections)
+
+
+if __name__ == "__main__":
+    main()

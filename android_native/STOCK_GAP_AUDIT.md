@@ -8,8 +8,8 @@
 
 ## 1. Whole Stock Daemons (`selfdrive/manager/process_config.py`: `20 / 44` Ported, `24` Not Ported)
 
-**Ported (`20` stock entries → `18` supervised Android threads + `managerd`)**:
-`thermald`, `pandad` + `boardd`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, **`dmonitoringd`**, **`clocksd`**, **`ubloxd`**, **`proclogd`** (+ **`deleter`**), **`soundd` (native AAudio)**, `ui`.
+**Ported (`20` stock entries → `19` supervised Android threads + `managerd`)**:
+`thermald`, `pandad` + `boardd`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, **`dmonitoringd`**, **`clocksd`**, **`ubloxd`**, **`proclogd`**, **`deleter`**, **`soundd` (native AAudio)**, `ui`.
 
 ### Remaining Unported Optional / Platform Daemons (24)
 
