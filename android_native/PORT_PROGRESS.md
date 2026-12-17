@@ -10,7 +10,7 @@
 
 ## Service-by-Service Audit
 
-The [manager inventory](MANAGER_INVENTORY.md) lists the 32 entries actually registered by stock `manager.py`, their startup conditions, and the Android implementations. The gap scanner's 44-entry count includes 12 commented-out declarations. The [symbol dump](MANAGER_SYMBOLS.tsv) indexes the source for the implemented services.
+The [manager inventory](MANAGER_INVENTORY.md) lists all 32 registered stock entries, their startup conditions, Android counterparts, and remaining service gaps. The [symbol dump](MANAGER_SYMBOLS.tsv) indexes stock and Android source for comparison, including commented-out daemons and vehicle CAN.
 
 | Service | Macros/Consts | State Vars | Functions | Total | Status | Verified Parity / Notes |
 |---|---:|---:|---:|---:|---|---|
@@ -56,7 +56,7 @@ The [manager inventory](MANAGER_INVENTORY.md) lists the 32 entries actually regi
   - `android_native/tests/run_acados_mpc_parity.py`: **PASS** (real ACADOS `LateralMpc` N=32 `0.116 ms` + `LongitudinalMpc` N=12 `0.080 ms` ACC/lead0/blended + `uiPlan`)
   - `android_native/tests/run_location_and_params_parity.py`: **PASS** (real Rednose 22-state `LiveKalman` ESKF incl. `handle_gps()` + `handle_gnss()` + 9-state `CarKalman` EKF `+1.500 -> 1.491 deg`)
   - `android_native/tests/test_calib_and_intrinsics.cpp`: **PASS** (`12/12` checkerboard views `0.264 px` RMSE, `LiveCalibrator` `4.16e-17 rad`)
-- **Independent AST/C++ Gap Audit (`android_native/tools/scan_stock_gaps.py`)**: **`20/44`** stock `process_config.py` entries ported, **`94/94`** stock `EventName` entries ported (`0` missing), **`30/31`** deep-audit core items wired (only intentionally blank `vehicle_can` remains). Full report: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md).
+- **Independent AST/C++ Gap Audit (`android_native/tools/scan_stock_gaps.py`)**: **`20/32`** registered stock entries represented on Android, **`94/94`** stock `EventName` entries ported (`0` missing), **`30/31`** deep-audit core items wired (only intentionally blank `vehicle_can` remains). Full report: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md).
 - **Hardware Verified (POCO X6 5G — Snapdragon 7s Gen 2, Adreno 710, Android 16 + comma BLACK_PANDA)**:
   - **Live 14-Thread Supervision**: ALL 14 threads (`thermald`, `pandad`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, `soundd`, `ui`) + `lp_managerd` verified green with `rst:0`
   - **Live Panda USB**: Connected via Android `UsbManager` one-time FD + native Linux `usbdevfs` (`BLACK_PANDA`, `fw=DEV-30b661db-DEBUG`, `pkt_ver=(14,4,5)`, `SILENT -> NO_OUTPUT(19)`, 2 Hz heartbeat, 100 Hz CAN RX, live `CAN Error: Check Connections` banner when no car is connected, clean hot-unplug/replug recovery)

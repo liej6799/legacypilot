@@ -1,40 +1,23 @@
 # Stock OpenPilot vs. Native Android C++23 — Independent Gap Audit
 
-> Generated from an independent Python AST + C/C++ source scan directly against stock `selfdrive/`, `common/`, and `panda/board/` (verifiable anytime via `python3 android_native/tools/scan_stock_gaps.py`).
->
-> **Purpose**: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) tracks every bit-exact MACRO, STATE variable, and FUNCTION across the 23 ported driving & system services. **This file tracks the entire stock openpilot daemon matrix (`20/44` ported), every core-service gap that was audited & closed (`30/30`), all `94/94` stock `events.py` entries, and the remaining optional/recording/cloud daemons + intentionally blank vehicle layer**, so nothing is hidden or dropped.
+The source checks run with `python3 android_native/tools/scan_stock_gaps.py`.
 
----
+[Manager inventory](MANAGER_INVENTORY.md) lists every registered stock process, its startup policy,
+the Android counterpart, and the remaining service gaps. [MANAGER_SYMBOLS.tsv](MANAGER_SYMBOLS.tsv)
+indexes both source trees for comparison. [BIT_PERFECT_SPEC.md](BIT_PERFECT_SPEC.md) tracks individual
+stock-to-Android mappings and their test coverage.
 
-## 1. Whole Stock Daemons (`selfdrive/manager/process_config.py`: `20 / 44` Ported, `24` Not Ported)
+## 1. Stock process coverage
 
-**Ported (`20` stock entries → `19` supervised Android threads + `managerd`)**:
-`thermald`, `pandad` + `boardd`, `sensord`, `camerad`, `modeld`, `calibrationd`, `locationd`, `paramsd`, `torqued`, `radard`, `plannerd`, `controlsd`, **`dmonitoringd`**, **`clocksd`**, **`ubloxd`**, **`proclogd`**, **`deleter`**, **`soundd` (native AAudio)**, `ui`.
+Android represents **20 of 32** registered stock entries through **19** supervised threads and
+`boardd` functionality inside `pandad`. **12 registered entries** lack an Android service. This
+includes the partial driver-monitoring model runner and three EON-only processes. A further
+**12 declarations** are commented out in the stock configuration and have their own status table.
 
-### Remaining Unported Optional / Platform Daemons (24)
-
-| Priority | Stock Process | Type | Stock Path | Purpose / Notes |
-|---|---|---|---|---|
-| **P1 (Driver Monitoring)** | `dmonitoringmodeld` | Native | `selfdrive/hybrid_modeld` | Front-camera DM neural network (`dmonitoring_model.onnx` is a Git LFS pointer; 39-float output parser & YUV crop/tensor preprocessor already ported in `dmonitoring_service.hpp`) |
-| **P2 (GNSS/Timing)** | `pigeond` | Python | `system/sensord/pigeond.py` | Standalone u-blox daemon (`PigeonUbx` serial helper already wired inside `pandad` → `ubloxd`) |
-| **P2 (GNSS/Timing)** | `laikad` | Python | `selfdrive/locationd/laikad.py` | Ephemeris / RTK GNSS positioning (`handle_gnss()` + `GnssMeasurementsMsg` bus channel & `ubloxd` GPS/GLONASS ephemeris decoder already ported) |
-| **P2 (GNSS/Timing)** | `rawgpsd` | Python | `system/sensord/rawgps/rawgpsd.py` | Qualcomm modem raw GNSS (replaced on Android by one-time `LocationManager` GPS callback) |
-| **P3 (Recording)** | `loggerd` | Native | `selfdrive/loggerd` | Drive route recording (`rlog` / `qlog`) |
-| **P3 (Recording)** | `encoderd` | Native | `system/loggerd` | Hardware H.265 road/driver video encoder |
-| **P3 (Recording)** | `stream_encoderd` | Native | `system/loggerd` | WebRTC/live-stream video encoder |
-| **P3 (Recording)** | `uploader` | Python | `selfdrive/loggerd/uploader.py` | Route upload to server |
-| **P4 (Navigation)** | `navd` | Python | `selfdrive/navd/navd.py` | Turn-by-turn navigation routing |
-| **P4 (Navigation)** | `mapsd` | Native | `selfdrive/navd` | On-screen navigation map renderer |
-| **P4 (Navigation)** | `navmodeld` | Native | `selfdrive/modeld` | Navigation vision model |
-| **P5 (Cloud/Diag)** | `manage_athenad` | Daemon | `selfdrive/athena/manage_athenad.py` | Comma Connect remote API |
-| **P5 (Cloud/Diag)** | `updated` | Python | `selfdrive/updated.py` | Git/OTA updater |
-| **P5 (Cloud/Diag)** | `tombstoned` | Python | `selfdrive/tombstoned.py` | Native crash tombstone uploader |
-| **P5 (Cloud/Diag)** | `statsd` | Python | `selfdrive/statsd.py` | Telemetry metrics aggregator |
-| **P5 (Cloud/Diag)** | `logmessaged` | Python | `system/logmessaged.py` | Cloudlog ZMQ log collector |
-| **P5 (Cloud/Diag)** | `logcatd` | Native | `system/logcatd` | Android logcat recorder |
-| **P5 (Cloud/Diag)** | `timezoned` | Python | `system/timezoned.py` | GPS timezone updater |
-| **P5 (Cloud/Diag)** | `micd` | Python | `system/micd.py` | Cabin microphone sound-pressure monitor |
-| **N/A (Platform)** | `androidd`, `shutdownd`, `rtshield`, `bridge`, `webjoystick` | Mixed | EON / PC / Body tools | Legacy EON/C2 hardware daemons or PC simulation tools (replaced by Android OS) |
+- [Remaining registered services](MANAGER_INVENTORY.md#remaining-registered-services)
+- [Stock and Android runtime policies](MANAGER_INVENTORY.md#runtime-policies)
+- [Commented-out stock declarations](MANAGER_INVENTORY.md#commented-out-stock-declarations)
+- [Shared and vehicle CAN symbols](MANAGER_INVENTORY.md#vehicle_can)
 
 ---
 

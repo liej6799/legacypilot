@@ -7,11 +7,10 @@ WITHOUT reading generate_progress_map.py or BIT_PERFECT_SPEC.md.
 Run: python3 android_native/tools/scan_stock_gaps.py
 """
 
-import ast
 import re
-from pathlib import Path
 
-ROOT = Path("/root/legacypilot")
+from dump_manager_inventory import CONFIG, MERGED, ROOT, android_registrations, commented_processes, stock_processes
+
 ANDROID_CPP = ROOT / "android_native" / "cpp"
 PIPE_TXT = (ANDROID_CPP / "android" / "pipeline.cpp").read_text(errors="ignore")
 UI_TXT = (ANDROID_CPP / "android" / "stock_ui.cpp").read_text(errors="ignore")
@@ -23,20 +22,16 @@ for p in sorted(ANDROID_CPP.rglob("*")):
 
 
 def check_processes():
-    pc_src = (ROOT / "selfdrive/manager/process_config.py").read_text()
-    procs = re.findall(
-        r'(PythonProcess|NativeProcess|DaemonProcess)\(\s*"([^"]+)"\s*,\s*"([^"]+)"',
-        pc_src,
-    )
-    ported = {
-        "camerad", "modeld", "sensord", "ui", "locationd", "boardd",
-        "calibrationd", "torqued", "controlsd", "pandad", "paramsd",
-        "plannerd", "radard", "thermald", "soundd",
-        "dmonitoringd", "clocksd", "ubloxd", "proclogd", "deleter",
-    }
-    have = [p for p in procs if p[1] in ported]
-    miss = [p for p in procs if p[1] not in ported]
-    print(f"[PROCESSES] {len(have)}/{len(procs)} stock process_config.py entries ported ({len(miss)} not ported)")
+    names = {row[0] for row in stock_processes((ROOT / CONFIG).read_text(encoding="utf-8"))}
+    android = android_registrations()
+    direct = names & android.keys()
+    merged = {name for name, host in MERGED.items() if name in names and host in android}
+    have = sorted(direct | merged)
+    miss = sorted(names - set(have))
+    print(f"[PROCESSES] {len(have)}/{len(names)} registered stock entries represented "
+          f"({len(direct)} direct, {len(merged)} merged, {len(miss)} without a service)")
+    print(f"  - Remaining: {', '.join(miss)}")
+    print(f"  - Commented-out stock declarations: {len(list(commented_processes()))}")
     return have, miss
 
 

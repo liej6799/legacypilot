@@ -54,9 +54,41 @@ SOURCES = {
     "ubloxd": ("system/ubloxd", CORE + "ublox_service.hpp"),
     "plannerd": ("selfdrive/controls/plannerd.py selfdrive/controls/lib/{lateral_planner,longitudinal_planner,"
                  "desire_helper}.py selfdrive/controls/lib/{lateral_mpc_lib,longitudinal_mpc_lib}/*mpc.py",
-                 CORE + "{planner_service,acados_mpc}.hpp android_native/cpp/generated/{lat_mpc,long_mpc}/acados_solver_*"),
+                 CORE + "{planner_service,acados_mpc}.hpp android_native/cpp/generated/{lat_mpc,long_mpc}"),
     "radard": ("selfdrive/controls/radard.py common/kalman/simple_kalman.py", CORE + "radar_service.hpp"),
     "thermald": ("selfdrive/thermald", CORE + "thermal_service.hpp"),
+    # Registered stock processes without a native Android service.
+    "androidd": ("system/hardware/eon/androidd.py", ""),
+    "bridge": ("cereal/messaging/bridge.cc", ""),
+    "logcatd": ("system/logcatd", ""),
+    "loggerd": ("selfdrive/loggerd/{main.cc,bootlog.cc,config.py,encoder.h,logger*,omx_encoder.*,raw_logger.*}", ""),
+    "logmessaged": ("system/logmessaged.py", ""),
+    "manage_athenad": ("selfdrive/athena", ""),
+    "rtshield": ("selfdrive/rtshield.py", ""),
+    "shutdownd": ("system/hardware/eon/shutdownd.py", ""),
+    "tombstoned": ("selfdrive/tombstoned.py", ""),
+    "updated": ("selfdrive/updated.py", ""),
+    "uploader": ("selfdrive/loggerd/{config,uploader,xattr_cache}.py", ""),
+    # Declarations retained as comments in the stock process configuration.
+    "encoderd": ("system/loggerd/{encoderd.cc,encoder,video_writer.*,config.py}", ""),
+    "stream_encoderd": ("system/loggerd/{encoderd.cc,encoder,video_writer.*,config.py}", ""),
+    "laikad": ("selfdrive/locationd/laikad.py selfdrive/locationd/models/{gnss_helpers,gnss_kf,loc_kf}.py",
+               CORE + "{location_service,ublox_service,service_bus}.hpp"),
+    "mapsd": ("selfdrive/navd/{main.cc,map_renderer.*}", ""),
+    "micd": ("system/micd.py", ""),
+    "navd": ("selfdrive/navd/{navd,helpers,set_destination}.py", ""),
+    "navmodeld": ("selfdrive/modeld/{navmodeld.cc,models/nav.*}", ""),
+    "pigeond": ("system/sensord/pigeond.py selfdrive/boardd/pigeon.*", CORE + "panda_service.hpp"),
+    "rawgpsd": ("system/sensord/rawgps/{rawgpsd,modemdiag,structs}.py", ACTIVITY + " " + ANDROID + "jni_bridge.cpp"),
+    "statsd": ("selfdrive/statsd.py", ""),
+    "timezoned": ("system/timezoned.py", ""),
+    "webjoystick": ("tools/bodyteleop/{web,bodyav}.py", ""),
+    # Shared code and gaps outside the process registry.
+    "common": ("common/{realtime,filter_simple,stat_live}.py common/transformations",
+               CORE + "{camera_math,ratekeeper,thermal_service,json_min}.hpp"),
+    "safety_model": ("panda/board/{can_definitions,safety,safety_declarations}.h", CORE + "safety_model.hpp"),
+    "vehicle_can": ("selfdrive/car opendbc/can panda/board/safety",
+                    CORE + "{controls_service,panda_service,safety_model,service_bus}.hpp"),
 }
 
 MERGED = {"boardd": "pandad"}
@@ -70,7 +102,32 @@ NOTES = {
     "pandad": "Android uses USB. Vehicle-specific CAN integration is open and the pipeline uses NoOutput.",
     "clocksd": "Android derives modem uptime from CLOCK_BOOTTIME.",
     "sensord": "Android uses NDK sensor APIs.",
+    "androidd": "Legacy EON Android system integration.",
+    "bridge": "Messaging bridge for non-car configurations and development.",
+    "logcatd": "Android/systemd log capture for route logs.",
+    "loggerd": "Route recording, including rlog/qlog and the legacy encoder path.",
+    "logmessaged": "Central collector for cloudlog messages.",
+    "manage_athenad": "Athena supervisor and remote-service integration.",
+    "rtshield": "Legacy EON real-time CPU shielding.",
+    "shutdownd": "Legacy EON shutdown handling.",
+    "tombstoned": "Native crash tombstone collection and reporting.",
+    "updated": "Stock updater.",
+    "uploader": "Route upload queue and upload transport.",
+    "encoderd": "Dedicated route video encoder.",
+    "stream_encoderd": "Streaming mode of the dedicated video encoder.",
+    "laikad": "Android has UBX parsing and the GNSS input consumer. The positioning producer is missing.",
+    "mapsd": "Navigation map renderer.",
+    "micd": "Cabin microphone sound-level monitoring.",
+    "navd": "Turn-by-turn navigation routing and instructions.",
+    "navmodeld": "Navigation-model inference.",
+    "pigeond": "Android polls supported Panda GPS hardware inside pandad. The standalone daemon is absent.",
+    "rawgpsd": "Android uses LocationManager for position fixes. Qualcomm raw GNSS access is absent.",
+    "statsd": "Telemetry statistics aggregation.",
+    "timezoned": "GPS-based timezone updates.",
+    "webjoystick": "The named module is absent in this checkout. The TSV indexes the related body-teleop tools.",
 }
+EON_ONLY = {"androidd", "rtshield", "shutdownd"}
+ALTERNATIVES = {"pigeond", "rawgpsd"}
 
 
 def source_files(patterns):
@@ -130,11 +187,19 @@ def link(path, line=None, label=None):
     return f"[{label or Path(path).name}](../{path}{anchor})"
 
 
-def write_matrix(path, stock, commented, android, sections):
+def source_status(name, sections):
+    if name in EON_ONLY:
+        return "EON-only gap"
+    if name in ALTERNATIVES:
+        return "Android alternative"
+    return "Partial helpers" if sections[name]["android"] else "Missing"
+
+
+def write_matrix(path, stock, commented, android, sections, counts):
     registered = {row[0] for row in stock}
-    omitted = ", ".join(link(CONFIG, line, name) for name, line in commented)
     direct = len(registered & android.keys())
     merged = len(registered & MERGED.keys())
+    missing = sorted(registered - android.keys() - MERGED.keys())
     with path.open("w", encoding="utf-8") as out:
         def write(value=""):
             print(value, file=out)
@@ -149,13 +214,24 @@ def write_matrix(path, stock, commented, android, sections):
         write(f"- **{len(stock)} stock registry entries**, including the disabled `boardd` entry. "
               f"**{direct}** have direct Android registrations. "
               f"Android runs **{merged}** inside another service thread.")
-        write(f"- **{len(stock) - direct - merged} stock entries** have no Android thread or merged equivalent. "
-              f"The **{len(commented)} commented-out declarations** are {omitted}.")
+        write(f"- **{len(missing)} stock entries** have no Android service. "
+              f"An additional **{len(commented)} declarations** are commented out in this checkout.")
         write("- Stock ignores Athena and upload on unregistered devices, Panda with `NOBOARD`, "
               "logging processes with `dp_logging` disabled, and u-blox with `dp_no_gps_ctrl` enabled. "
               "`BLOCK` adds an explicit process deny list. `PREPAREONLY` skips the run loop.")
         write("- The supervisor is outside the managed-process registry. Android uses "
               f"{link(CORE + 'process_manager.hpp')} and {link(PIPELINE)}.")
+        write()
+        write("## Remaining registered services")
+        write()
+        write("| Service | Android status | Capability |")
+        write("| --- | --- | --- |")
+        for name in missing:
+            write(f"| [`{name}`](#{name}) | {source_status(name, sections)} | {NOTES.get(name, '')} |")
+        write()
+        write("Vehicle fingerprinting, the DBC parser/packer integration, vehicle-specific CAN "
+              "state and controls, and OEM Panda safety hooks are tracked under "
+              "[vehicle_can](#vehicle_can). Android currently uses `NoOutput`.")
         write()
         write("## Runtime policies")
         write()
@@ -190,9 +266,16 @@ def write_matrix(path, stock, commented, android, sections):
                 policy, native_line = android[host]
                 native = f"Merged into {link(PIPELINE, native_line, host)} (`{policy}`)"
             else:
-                native = "Partial helpers" if name in sections else "Missing"
+                native = source_status(name, sections)
             write(f"| {link(CONFIG, line, name)} | {kind} | `{target}` | `{callback}` | `{enabled}` | "
                   f"{native} | {NOTES.get(name, '')} |")
+        write()
+        write("## Commented-out stock declarations")
+        write()
+        write("| Declaration | Android status | Capability |")
+        write("| --- | --- | --- |")
+        for name, line in commented:
+            write(f"| {link(CONFIG, line, name)} | {source_status(name, sections)} | {NOTES.get(name, '')} |")
         write()
         write("## Source symbols")
         write()
@@ -201,8 +284,9 @@ def write_matrix(path, stock, commented, android, sections):
               "the start of its declaration. Shared files carry multiple service names. Android thread "
               "entry points and their locals carry the service name alongside `manager`.")
         write()
-        write("The dump indexes the source selections below, including the manager, Android implementations and "
-              "the partial driver-monitoring model helpers. It includes parser-recognized macros, types, functions, "
+        write("The dump indexes the source selections below, including all registered entries, commented-out "
+              "declarations, Android implementations, and related partial or platform-specific implementations. "
+              "It includes parser-recognized macros, types, functions, "
               "parameters, globals, fields, enum values, and locals. Preprocessor branches are indexed from source. "
               "External libraries, tests, transitive dependencies outside the selections, and symbols the parser "
               "cannot resolve are outside the inventory. See [BIT_PERFECT_SPEC.md](BIT_PERFECT_SPEC.md) for "
@@ -212,7 +296,8 @@ def write_matrix(path, stock, commented, android, sections):
             write(f"### {service}")
             write()
             for side, files in sides.items():
-                write(f"- **{side.title()}** — " + ", ".join(link(file, label=file) for file in files))
+                sources = ", ".join(link(file, label=file) for file in files) if files else "No corresponding source selected"
+                write(f"- **{side.title()} ({counts[service][side]:,} symbols)** — {sources}")
             write()
         write("Regenerate with `python3 android_native/tools/dump_manager_inventory.py` and Universal Ctags with JSON support.")
 
@@ -300,6 +385,7 @@ def symbol_services(services, tag, android):
 
 
 def write_symbols(path, ctags, sections, android):
+    counts = defaultdict(lambda: defaultdict(int))
     index = defaultdict(set)
     for service, sides in sections.items():
         for side, files in sides.items():
@@ -336,9 +422,12 @@ def write_symbols(path, ctags, sections, android):
                         (kind == "variable" and file.endswith(".py") and tag["name"].isupper())):
                     kind = "constant"
                 assigned = symbol_services(services, tag, android)
+                for service in assigned:
+                    counts[service][side] += 1
                 writer.writerow((",".join(sorted(assigned)), side, file, tag["line"], kind,
                                  scope, tag["name"], tag.get("typeref", "").removeprefix("typename:"),
                                  signature, prefix))
+    return counts
 
 
 def main():
@@ -349,15 +438,17 @@ def main():
     stock = list(stock_processes(stock_src))
     commented = list(commented_processes())
     android = android_registrations()
-    if (android.keys() | MERGED.keys()) - SOURCES.keys():
-        parser.error("Update SOURCES for every new Android service registration.")
+    stock_names = {row[0] for row in stock} | {name for name, _ in commented}
+    missing_sources = (stock_names | android.keys() | MERGED.keys()) - SOURCES.keys()
+    if missing_sources:
+        parser.error(f"Update SOURCES for: {', '.join(sorted(missing_sources))}")
     sections = {
         name: {"stock": source_files(stock_paths), "android": source_files(native_paths)}
         for name, (stock_paths, native_paths) in sorted(SOURCES.items())
     }
     output = ROOT / "android_native"
-    write_symbols(output / "MANAGER_SYMBOLS.tsv", args.ctags, sections, android)
-    write_matrix(output / "MANAGER_INVENTORY.md", stock, commented, android, sections)
+    counts = write_symbols(output / "MANAGER_SYMBOLS.tsv", args.ctags, sections, android)
+    write_matrix(output / "MANAGER_INVENTORY.md", stock, commented, android, sections, counts)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ Pure native Android NDK **C++23** implementation of stock openpilot (`legacy_mod
 
 <sub>* Tracks **182** exact stock Ubuntu openpilot items (**182/182 · 100.0%** bit-exact: **63/63** macros & constants, **42/42** state variables, **77/77** functions & solvers) across **23** crucial driving & system services (**23/23** active, **23/23** at 100%), plus **94/94** stock `events.py` definitions and **19** supervised Android NDK threads (vehicle-specific CAN hooks intentionally blank `SafetyMode::NoOutput`). Complete symbol-by-symbol specification: [`BIT_PERFECT_SPEC.md`](BIT_PERFECT_SPEC.md) · Summary & benchmarks: [`PORT_PROGRESS.md`](PORT_PROGRESS.md) · Independent gap audit: [`STOCK_GAP_AUDIT.md`](STOCK_GAP_AUDIT.md). Regenerate via `python3 android_native/tools/generate_progress_map.py`.</sub>
 
+[Stock vs. Android service status](MANAGER_INVENTORY.md) · [Symbol dump](MANAGER_SYMBOLS.tsv)
+
 ## Design Principles
 
 - **Zero per-frame Java / JNI overhead**: `MainActivity.kt` (~95 lines, no AndroidX) requests `CAMERA` permission **once** and passes the `Surface` + `AssetManager` + binary cache directory **once** to C++. All camera capture, GPU preprocessing, inference, calibration, and OpenGL ES 3.2 UI rendering execute in dedicated native C++23 pthreads.

@@ -42,7 +42,9 @@ NOTICE: legacypilot is not affiliated with comma.ai and is not an official comma
 | **`Vehicle / CAN`** | `—` | `—` | `—` | `—` | ⚪ **Blank** | Intentionally left blank (`SafetyMode::NoOutput`) |
 
 👉 **Complete symbol-by-symbol specification (all 182 MACROS, STATE VARS & FUNCTIONS)**: [`android_native/BIT_PERFECT_SPEC.md`](android_native/BIT_PERFECT_SPEC.md)
-🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `20/44` stock daemons ported)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
+🔍 **Independent Stock Gap Audit (`30/30` non-vehicle core gaps closed, `94/94` events ported, `20/32` registered stock entries represented on Android)**: [`android_native/STOCK_GAP_AUDIT.md`](android_native/STOCK_GAP_AUDIT.md)
+
+[Stock vs. Android service status](android_native/MANAGER_INVENTORY.md) · [Symbol dump](android_native/MANAGER_SYMBOLS.tsv)
 
 
 ## About
